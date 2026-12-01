@@ -173,12 +173,16 @@ class JobQueue:
         return job
 
     def approve(self, tenant_id: str, job_id: str, reviewer_id: str, *,
-                reviewer_type: str = "tenant", now: float | None = None) -> Job:
+                reviewer_type: str = "tenant", required_staff_id: str | None = None,
+                now: float | None = None) -> Job:
         if not reviewer_id.strip():
             raise ValueError("reviewer identity is required")
         current_time = time.time() if now is None else now
         with self.repository.transaction(tenant_id) as connection:
             suffix = " FOR UPDATE" if self.repository._is_postgres else ""
+            if required_staff_id is not None:
+                self._require_active_staff_grant(
+                    connection, tenant_id, required_staff_id, suffix)
             row = connection.execute(self.repository._sql(
                 'SELECT data_json FROM "jobs" WHERE tenant_id=? AND record_id=?' + suffix),
                 (tenant_id, job_id)).fetchone()
@@ -205,12 +209,16 @@ class JobQueue:
         return job
 
     def reject(self, tenant_id: str, job_id: str, reviewer_id: str, *,
-               reviewer_type: str = "tenant", now: float | None = None) -> Job:
+               reviewer_type: str = "tenant", required_staff_id: str | None = None,
+               now: float | None = None) -> Job:
         if not reviewer_id.strip():
             raise ValueError("reviewer identity is required")
         current_time = time.time() if now is None else now
         with self.repository.transaction(tenant_id) as connection:
             suffix = " FOR UPDATE" if self.repository._is_postgres else ""
+            if required_staff_id is not None:
+                self._require_active_staff_grant(
+                    connection, tenant_id, required_staff_id, suffix)
             row = connection.execute(self.repository._sql(
                 'SELECT data_json FROM "jobs" WHERE tenant_id=? AND record_id=?' + suffix),
                 (tenant_id, job_id)).fetchone()
@@ -234,6 +242,22 @@ class JobQueue:
             job.updated_at = current_time
             self._write_locked(connection, job)
         return job
+
+    def _require_active_staff_grant(self, connection, tenant_id: str,
+                                    staff_id: str, suffix: str) -> None:
+        if (not staff_id or not staff_id.strip() or len(staff_id) > 256
+                or any(ord(char) < 32 or ord(char) == 127 for char in staff_id)):
+            raise PermissionError("verified staff identity is invalid")
+        grant_id = hashlib.sha256(staff_id.encode("utf-8")).hexdigest()
+        row = connection.execute(self.repository._sql(
+            'SELECT data_json FROM "automation_reviewer_grants" '
+            "WHERE tenant_id=? AND record_id=?" + suffix),
+            (tenant_id, grant_id)).fetchone()
+        grant = self.repository._decode(row["data_json"]) if row else None
+        if (not grant or grant.get("status") != "ACTIVE"
+                or grant.get("staff_id") != staff_id):
+            raise PermissionError(
+                "verified SASTRAVA staff identity has no active tenant reviewer grant")
 
     def _write_locked(self, connection, job: Job) -> None:
         query = ('UPDATE "jobs" SET data_json=?, updated_at=? '

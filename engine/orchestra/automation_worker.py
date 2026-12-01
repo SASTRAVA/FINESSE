@@ -132,6 +132,22 @@ class AutomationScheduler:
         })
         return job
 
+    def approve_job_as_staff(self, tenant_id: str, job_id: str,
+                             verified_staff_id: str) -> Job:
+        self._validate_pending_approval(tenant_id, job_id)
+        job = self.jobs.approve(
+            tenant_id, job_id, verified_staff_id, reviewer_type="sastrava",
+            required_staff_id=verified_staff_id)
+        self._register_run(job)
+        self._audit(tenant_id, {
+            "event": "automation.run_approved",
+            "job_id": job.id,
+            "reviewer_type": "sastrava",
+            "reviewer_id": verified_staff_id,
+            "approval_audit_hash": job.approval_audit_hash,
+        })
+        return job
+
     def reject_job(self, tenant_id: str, job_id: str, reviewer_id: str) -> Job:
         self._validate_pending_approval(tenant_id, job_id, require_active=False)
         job = self.jobs.reject(tenant_id, job_id, reviewer_id)
@@ -141,6 +157,22 @@ class AutomationScheduler:
             "job_id": job.id,
             "reviewer_type": "tenant",
             "reviewer_id": reviewer_id,
+            "rejection_audit_hash": job.rejection_audit_hash,
+        })
+        return job
+
+    def reject_job_as_staff(self, tenant_id: str, job_id: str,
+                            verified_staff_id: str) -> Job:
+        self._validate_pending_approval(tenant_id, job_id, require_active=False)
+        job = self.jobs.reject(
+            tenant_id, job_id, verified_staff_id, reviewer_type="sastrava",
+            required_staff_id=verified_staff_id)
+        self._register_run(job)
+        self._audit(tenant_id, {
+            "event": "automation.run_rejected",
+            "job_id": job.id,
+            "reviewer_type": "sastrava",
+            "reviewer_id": verified_staff_id,
             "rejection_audit_hash": job.rejection_audit_hash,
         })
         return job
@@ -184,7 +216,6 @@ class AutomationScheduler:
                 "staff_id": staff_id,
                 "granted_by": granted_by,
                 "approval_scope": ["approve_pending_runs", "reject_pending_runs"],
-                "usable": False,
             }, connection)
             record = {
                 "staff_id": staff_id,
@@ -194,8 +225,6 @@ class AutomationScheduler:
                 "revoked_by": "",
                 "revoked_at": 0.0,
                 "grant_audit_hash": audit["event_hash"],
-                "usable": False,
-                "reason": "SASTRAVA staff OIDC is not configured; approval access is disabled",
             }
             self._write_record_locked(
                 connection, "automation_reviewer_grants", tenant_id, record_id, record)

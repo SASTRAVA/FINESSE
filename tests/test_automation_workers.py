@@ -6,8 +6,11 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import jwt
 import pytest
-from fastapi import HTTPException
+from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 
 from engine.audit.pg_audit import HashChainedAuditLog
 from engine.db.storage import PlatformStorage
@@ -16,6 +19,11 @@ from engine.orchestra.automation_worker import AutomationScheduler
 from engine.orchestra.jobs import JobQueue
 from engine.provisioning.manifest import AutomationPackRegistry, ManifestRejected
 from engine.provisioning.models import AutomationPackManifest, TenantBusinessProfile
+from engine.security.staff_oidc import (
+    StaffOIDCConfigurationError,
+    StaffOIDCVerificationError,
+    StaffOIDCVerifier,
+)
 
 PACK_PATH = Path(__file__).resolve().parents[1] / "packs" / "starter_growth" / "manifest.json"
 
@@ -226,7 +234,6 @@ def test_dead_letter_and_sastrava_grants_fail_closed(tmp_path):
     grant = scheduler.grant_sastrava_reviewer(
         "tenant-a", "staff-1842", "tenant-ceo@example.test")
     assert grant["status"] == "ACTIVE"
-    assert grant["usable"] is False
     assert scheduler.list_sastrava_reviewer_grants("tenant-a")[0]["staff_id"] == "staff-1842"
     grant_event = next(
         item["payload"] for item in audit.list_recent("tenant-a")
@@ -236,6 +243,177 @@ def test_dead_letter_and_sastrava_grants_fail_closed(tmp_path):
         "tenant-a", "staff-1842", "tenant-ceo@example.test")
     assert revoked["status"] == "REVOKED"
     assert audit.verify("tenant-a")
+
+
+def _oidc_fixture(*, algorithm="RS256"):
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    public_jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(private_key.public_key()))
+    public_jwk.update({"kid": "staff-key-1", "use": "sig", "alg": "RS256"})
+    settings = SimpleNamespace(
+        STAFF_OIDC_ISSUER="https://staff.example.test",
+        STAFF_OIDC_AUDIENCE="finesse-staff-approvals",
+        STAFF_OIDC_JWKS_URL="https://staff.example.test/.well-known/jwks.json",
+        STAFF_OIDC_STAFF_ID_CLAIM="staff_id",
+        STAFF_OIDC_ALGORITHM=algorithm,
+    )
+    verifier = StaffOIDCVerifier(
+        config=settings, jwks_loader=lambda _url: {"keys": [public_jwk]})
+
+    def token(*, omit=(), **overrides):
+        claims = {
+            "iss": settings.STAFF_OIDC_ISSUER,
+            "aud": settings.STAFF_OIDC_AUDIENCE,
+            "exp": int(time.time()) + 300,
+            "staff_id": "staff-1842",
+        }
+        for claim in omit:
+            claims.pop(claim, None)
+        claims.update(overrides)
+        return jwt.encode(
+            claims, private_key, algorithm="RS256",
+            headers={"kid": "staff-key-1"})
+
+    return verifier, token
+
+
+def test_staff_oidc_requires_pinned_asymmetric_signature_and_required_claims():
+    verifier, token = _oidc_fixture()
+    assert verifier.verify(token()) == "staff-1842"
+
+    for claims in (
+            {"iss": "https://attacker.example.test"},
+            {"aud": "other-service"},
+            {"exp": int(time.time()) - 1}):
+        with pytest.raises(StaffOIDCVerificationError):
+            verifier.verify(token(**claims))
+    for missing in ("iss", "aud", "exp"):
+        claims = {
+            "iss": "https://staff.example.test",
+            "aud": "finesse-staff-approvals",
+            "exp": int(time.time()) + 300,
+            "staff_id": "staff-1842",
+        }
+        with pytest.raises(StaffOIDCVerificationError):
+            verifier.verify(token(omit=(missing,)))
+
+    hs_token = jwt.encode(
+        {"iss": "https://staff.example.test", "aud": "finesse-staff-approvals",
+         "exp": int(time.time()) + 300, "staff_id": "staff-1842"},
+        "symmetric-secret-material-long-enough-for-hs256",
+        algorithm="HS256", headers={"kid": "staff-key-1"})
+    with pytest.raises(StaffOIDCVerificationError):
+        verifier.verify(hs_token)
+    other_private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    forged_token = jwt.encode(
+        {"iss": "https://staff.example.test", "aud": "finesse-staff-approvals",
+         "exp": int(time.time()) + 300, "staff_id": "staff-1842"},
+        other_private_key, algorithm="RS256", headers={"kid": "staff-key-1"})
+    with pytest.raises(StaffOIDCVerificationError):
+        verifier.verify(forged_token)
+
+
+def test_staff_oidc_missing_or_symmetric_configuration_fails_closed():
+    verifier, _ = _oidc_fixture(algorithm="HS256")
+    with pytest.raises(StaffOIDCConfigurationError, match="asymmetric"):
+        verifier.verify("not-a-token")
+
+    config = SimpleNamespace(
+        STAFF_OIDC_ISSUER="", STAFF_OIDC_AUDIENCE="",
+        STAFF_OIDC_JWKS_URL="", STAFF_OIDC_STAFF_ID_CLAIM="sub",
+        STAFF_OIDC_ALGORITHM="RS256")
+    with pytest.raises(StaffOIDCConfigurationError):
+        StaffOIDCVerifier(config=config).verify("not-a-token")
+
+
+def test_staff_approval_requires_active_tenant_grant_and_audits_verified_identity(tmp_path):
+    manifest = _manifest(trigger="manual", approval_required=True)
+    repository, audit, scheduler, _ = _setup(tmp_path, manifest)
+    job = scheduler.enqueue_manual(
+        "tenant-a", manifest.pack_id, "approved_write",
+        actor_sub="requester", actor_role="CEO", request_key="staff-approval")
+
+    with pytest.raises(PermissionError, match="active tenant reviewer grant"):
+        scheduler.approve_job_as_staff("tenant-a", job.id, "staff-1842")
+
+    scheduler.grant_sastrava_reviewer(
+        "tenant-b", "staff-1842", "tenant-b-admin")
+    with pytest.raises(PermissionError, match="active tenant reviewer grant"):
+        scheduler.approve_job_as_staff("tenant-a", job.id, "staff-1842")
+
+    scheduler.grant_sastrava_reviewer(
+        "tenant-a", "staff-1842", "tenant-a-admin")
+    approved = scheduler.approve_job_as_staff("tenant-a", job.id, "staff-1842")
+    assert approved.status == "queued"
+    decision = next(
+        item["payload"] for item in audit.list_recent("tenant-a")
+        if item["payload"].get("event") == "automation.approval_decision")
+    assert decision["reviewer_type"] == "sastrava"
+    assert decision["reviewer_id"] == "staff-1842"
+    assert audit.verify("tenant-a")
+
+    pending = scheduler.enqueue_manual(
+        "tenant-a", manifest.pack_id, "approved_write",
+        actor_sub="requester", actor_role="CEO", request_key="revoked-staff-approval")
+    scheduler.revoke_sastrava_reviewer(
+        "tenant-a", "staff-1842", "tenant-a-admin")
+    with pytest.raises(PermissionError, match="active tenant reviewer grant"):
+        scheduler.reject_job_as_staff("tenant-a", pending.id, "staff-1842")
+    scheduler.grant_sastrava_reviewer(
+        "tenant-a", "staff-1842", "tenant-a-admin")
+    rejected = scheduler.reject_job_as_staff("tenant-a", pending.id, "staff-1842")
+    assert rejected.status == "rejected"
+    rejection = next(
+        item["payload"] for item in audit.list_recent("tenant-a")
+        if item["payload"].get("event") == "automation.approval_decision"
+        and item["payload"].get("job_id") == pending.id)
+    assert rejection["decision"] == "rejected"
+    assert rejection["reviewer_type"] == "sastrava"
+    assert rejection["reviewer_id"] == "staff-1842"
+    assert audit.verify("tenant-a")
+
+
+def test_staff_approval_endpoint_uses_verified_oidc_and_keeps_tenant_routes(tmp_path, monkeypatch):
+    import engine.sales.router_v1 as sales_router
+
+    manifest = _manifest(trigger="manual", approval_required=True)
+    repository, _, scheduler, _ = _setup(tmp_path, manifest)
+    scheduler.grant_sastrava_reviewer(
+        "tenant-a", "staff-1842", "tenant-a-admin")
+    job = scheduler.enqueue_manual(
+        "tenant-a", manifest.pack_id, "approved_write",
+        actor_sub="requester", actor_role="CEO", request_key="route-staff-review")
+    monkeypatch.setattr(sales_router, "automation_scheduler", scheduler)
+    monkeypatch.setattr(
+        sales_router.staff_oidc_verifier, "verify",
+        lambda value: "staff-1842" if value == "signed-staff-token" else
+        (_ for _ in ()).throw(StaffOIDCVerificationError("bad token")))
+    app = FastAPI()
+    app.include_router(sales_router.router)
+
+    with TestClient(app) as client:
+        assert client.post(
+            f"/api/v1/automations/staff/tenant-a/jobs/{job.id}/approve").status_code == 401
+        assert client.post(
+            f"/api/v1/automations/staff/tenant-a/jobs/{job.id}/approve",
+            headers={"Authorization": "Bearer forged"}).status_code == 401
+        monkeypatch.setattr(
+            sales_router.staff_oidc_verifier, "verify",
+            lambda _value: (_ for _ in ()).throw(
+                StaffOIDCConfigurationError("missing config")))
+        assert client.post(
+            f"/api/v1/automations/staff/tenant-a/jobs/{job.id}/approve",
+            headers={"Authorization": "Bearer signed-staff-token"}).status_code == 503
+        monkeypatch.setattr(
+            sales_router.staff_oidc_verifier, "verify",
+            lambda value: "staff-1842" if value == "signed-staff-token" else
+            (_ for _ in ()).throw(StaffOIDCVerificationError("bad token")))
+        response = client.post(
+            f"/api/v1/automations/staff/tenant-a/jobs/{job.id}/approve",
+            headers={"Authorization": "Bearer signed-staff-token"})
+
+    assert response.status_code == 200
+    assert response.json()["approved_by"] == "staff-1842"
+    assert repository.get("jobs", "tenant-b", job.id) is None
 
 
 def test_reviewer_role_and_retry_limit_fail_closed(tmp_path):

@@ -1,6 +1,7 @@
 """Authenticated, tenant-scoped, sandbox-first sales and platform APIs."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
@@ -37,6 +38,11 @@ from ..security.toolchain import (
     create_target_challenge,
     safe_scan_profile,
     verify_target_challenge,
+)
+from ..security.staff_oidc import (
+    StaffOIDCConfigurationError,
+    StaffOIDCVerificationError,
+    staff_oidc_verifier,
 )
 from .analytics import funnel
 from .command_parser import parse_sales_command
@@ -867,6 +873,52 @@ async def reject_automation_job(job_id: str, user: dict = Depends(current_sales_
     except KeyError as exc:
         raise HTTPException(404, "job not found") from exc
     except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return job.__dict__
+
+
+async def _verified_staff_reviewer(
+        credentials: HTTPAuthorizationCredentials | None, tenant_id: str) -> str:
+    if credentials is None or credentials.scheme.casefold() != "bearer":
+        raise HTTPException(401, "missing staff OIDC bearer token")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,127}", tenant_id):
+        raise HTTPException(404, "tenant not found")
+    try:
+        return await asyncio.to_thread(staff_oidc_verifier.verify, credentials.credentials)
+    except StaffOIDCConfigurationError as exc:
+        raise HTTPException(503, "SASTRAVA staff OIDC is not configured securely") from exc
+    except StaffOIDCVerificationError as exc:
+        raise HTTPException(401, "invalid SASTRAVA staff identity token") from exc
+
+
+@router.post("/automations/staff/{tenant_id}/jobs/{job_id}/approve")
+async def approve_automation_job_as_staff(
+        tenant_id: str, job_id: str,
+        credentials: HTTPAuthorizationCredentials | None = Depends(_bearer)):
+    staff_id = await _verified_staff_reviewer(credentials, tenant_id)
+    try:
+        job = automation_scheduler.approve_job_as_staff(tenant_id, job_id, staff_id)
+    except KeyError as exc:
+        raise HTTPException(404, "job not found") from exc
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except (ManifestRejected, ValueError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return job.__dict__
+
+
+@router.post("/automations/staff/{tenant_id}/jobs/{job_id}/reject")
+async def reject_automation_job_as_staff(
+        tenant_id: str, job_id: str,
+        credentials: HTTPAuthorizationCredentials | None = Depends(_bearer)):
+    staff_id = await _verified_staff_reviewer(credentials, tenant_id)
+    try:
+        job = automation_scheduler.reject_job_as_staff(tenant_id, job_id, staff_id)
+    except KeyError as exc:
+        raise HTTPException(404, "job not found") from exc
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except (ManifestRejected, ValueError) as exc:
         raise HTTPException(409, str(exc)) from exc
     return job.__dict__
 

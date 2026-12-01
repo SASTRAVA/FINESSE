@@ -791,6 +791,30 @@
     {
       "authenticated": true,
       "method": "POST",
+      "operation_id": "approve_automation_job_as_staff_api_v1_automations_staff__tenant_id__jobs__job_id__approve_post",
+      "path": "/api/v1/automations/staff/{tenant_id}/jobs/{job_id}/approve",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "POST",
+      "operation_id": "reject_automation_job_as_staff_api_v1_automations_staff__tenant_id__jobs__job_id__reject_post",
+      "path": "/api/v1/automations/staff/{tenant_id}/jobs/{job_id}/reject",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "POST",
       "operation_id": "run_manual_automation_api_v1_automations__pack_id___automation_id__run_post",
       "path": "/api/v1/automations/{pack_id}/{automation_id}/run",
       "public_reason": null,

@@ -53,16 +53,29 @@ log. A write capability cannot run until approval is recorded.
 Tenant CEO/admin accounts may opt in a SASTRAVA staff ID through
 `POST /api/v1/automations/sastrava-reviewer-grants` and revoke it through
 `DELETE /api/v1/automations/sastrava-reviewer-grants/{staff_id}`. These grants
-are tenant-scoped and audited, but are **not usable yet**: FINESSE has no
-trusted SASTRAVA staff identity provider. Staff approval attempts therefore
-fail closed until a separately configured OIDC integration validates issuer,
-audience, and staff subject claims. Tenant grants do not grant manifest-edit,
-tenant-data, or general API access.
+are tenant-scoped and audited. Configure `STAFF_OIDC_ISSUER`,
+`STAFF_OIDC_AUDIENCE`, `STAFF_OIDC_JWKS_URL`, and `STAFF_OIDC_STAFF_ID_CLAIM`
+to verify staff ID tokens; `STAFF_OIDC_ALGORITHM` pins verification to one
+approved asymmetric algorithm (default `RS256`). HTTPS is required for issuer
+and JWKS URLs. Tokens must have valid signature, issuer, audience, and expiry.
+`none` and symmetric algorithms are rejected. Missing, invalid, or unavailable
+OIDC configuration fails closed.
+
+Staff approvals use dedicated endpoints:
+`POST /api/v1/automations/staff/{tenant_id}/jobs/{job_id}/approve` and
+`POST /api/v1/automations/staff/{tenant_id}/jobs/{job_id}/reject`, with the
+staff OIDC token as a bearer token. A verified identity must have an active
+per-tenant opt-in grant; grant status is checked under lock in the same
+transaction as the approval decision, so revoked or cross-tenant grants cannot
+approve a job. The verified staff ID and `reviewer_type: sastrava` are recorded
+in the tenant's hash-chained audit event. Staff approval grants no
+manifest-edit, tenant-data, or general API access.
 
 ## Operations and verification
 
 Apply migrations through the normal startup migration runner, including
 `016_automation_worker_rls.sql`. For local verification, use the focused
-automation worker and job tests, then run the OpenAPI route-auth inventory
-check. Production PostgreSQL leases/RLS and provider-specific idempotency
-still require live integration validation before production use.
+automation worker and job tests, then regenerate and check the OpenAPI
+route-auth inventory. Production PostgreSQL leases/RLS, IdP configuration,
+and provider-specific idempotency still require live integration validation
+before production use.

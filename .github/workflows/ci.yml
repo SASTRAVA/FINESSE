@@ -62,6 +62,7 @@ jobs:
           engine/db/migrations.py engine/db/storage.py engine/db/tables.py engine/db/tenant_secrets.py
           engine/auth/security.py engine/config.py engine/hub_api.py
           engine/orchestra/events.py engine/orchestra/jobs.py engine/orchestra/worker.py
+          engine/orchestra/automation_worker.py
           engine/orchestra/langgraph_conjunction.py engine/rag/store.py
           engine/rag/retriever.py engine/rag/doc_lifecycle.py engine/rag/citations.py engine/rag/reranker.py
           engine/rag/upload_validator.py engine/connectors/delta_sync.py
@@ -74,7 +75,7 @@ jobs:
           engine/mcp/manifest_guard.py engine/webhooks/dispatcher.py
           engine/exports/deliverables.py engine/portals/service.py engine/billing/stripe_meters.py
           engine/voice/pipeline_policy.py
-          engine/sales/router_v1.py engine/sales/models.py
+          engine/sales/router_v1.py engine/sales/models.py engine/security/staff_oidc.py
           engine/portable/signatures.py engine/portable/license_gate.py engine/portable/backup.py
           engine/portable/preflight.py engine/portable/updater.py scripts/export_openapi.py
           scripts/apply_portable_update.py scripts/migrate_users_json_to_postgres.py
@@ -84,7 +85,7 @@ jobs:
           finesse_e2e_production_tests.py tests/test_hash_chained_audit.py
           tests/test_portable_signatures.py tests/test_portable_updater.py tests/test_portable_backup.py
           tests/test_portable_preflight.py tests/test_portable_safe_stop.py tests/test_portable_deployment.py
-          tests/test_automation_pack_manifest.py
+          tests/test_automation_pack_manifest.py tests/test_automation_workers.py
           tests/test_rag_retriever.py tests/test_rag_doc_lifecycle.py
           tests/test_rag_citations.py tests/test_qdrant_security_filters.py
           tests/test_enterprise_connectors.py
