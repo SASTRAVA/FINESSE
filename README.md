@@ -18,6 +18,19 @@ orchestrator, a FastAPI service, and browser dashboards.
 > [docs/FRONTEND_PAGES_REPORT.md](docs/FRONTEND_PAGES_REPORT.md) for the full
 > frontend screen inventory, route behavior, architecture, and deployment finding.
 
+## Live notebook environments
+
+- **Kaggle:** [FINESSE full-stack environment](https://www.kaggle.com/code/sastrava/finesse)
+- **Google Colab:** [FINESSE full-stack environment](https://colab.research.google.com/drive/140GacKX2nNmCW0H_2x1YOKyoJkLWBrhS)
+- **Source notebook:** [`notebooks/kaggle_finesse_full_environment.ipynb`](notebooks/kaggle_finesse_full_environment.ipynb)
+
+These hosted pages use the same generated notebook. In Kaggle, enable Internet and
+a GPU accelerator in Settings. In Colab, select a GPU runtime in **Runtime → Change
+runtime type**. GPU availability and RAM quotas are controlled by the host, not by
+the notebook. See [`kaggle/README.md`](kaggle/README.md) for settings and secrets,
+and [`deploy/virtual_server/README.md`](deploy/virtual_server/README.md) for the
+durable public-service deployment.
+
 ## What it does
 
 - Accepts human directives and selects one or more permitted agents.

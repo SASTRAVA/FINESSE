@@ -5,6 +5,12 @@ calibrated FINESSE development environment. It builds the React workspace, insta
 the Python stack, starts the API, optionally starts PostgreSQL/Redis/Qdrant, runs
 the test suites and verifies the result.
 
+## Hosted pages
+
+- **Kaggle:** [FINESSE full-stack environment](https://www.kaggle.com/code/sastrava/finesse)
+- **Google Colab:** [FINESSE full-stack environment](https://colab.research.google.com/drive/140GacKX2nNmCW0H_2x1YOKyoJkLWBrhS)
+- **Repository source:** [`notebooks/kaggle_finesse_full_environment.ipynb`](../notebooks/kaggle_finesse_full_environment.ipynb)
+
 ## Before you run
 
 Kaggle settings live in the UI and **cannot be toggled from notebook Python**:

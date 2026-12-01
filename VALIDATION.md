@@ -5,6 +5,14 @@ and virtual-server profile. It is not a claim that Kaggle or a VPS was provision
 no Kaggle account/session, domain, provider credentials, or server access were
 available.
 
+## Hosted notebook pages
+
+- Kaggle: <https://www.kaggle.com/code/sastrava/finesse>
+- Google Colab: <https://colab.research.google.com/drive/140GacKX2nNmCW0H_2x1YOKyoJkLWBrhS>
+
+These links were provided by the repository owner. Execution results inside those
+hosted sessions were not independently verified here.
+
 ## Local environment used
 
 - Windows, Python 3.14.6

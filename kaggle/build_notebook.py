@@ -25,6 +25,11 @@ This notebook clones `SASTRAVA/FINESSE`, installs the Python and React toolchain
 starts PostgreSQL, Redis and Qdrant when possible, builds the operator workspace,
 starts the FastAPI backend, runs the test suites, and verifies the environment.
 
+## Hosted pages
+
+- **Kaggle:** [FINESSE full-stack environment](https://www.kaggle.com/code/sastrava/finesse)
+- **Google Colab:** [FINESSE full-stack environment](https://colab.research.google.com/drive/140GacKX2nNmCW0H_2x1YOKyoJkLWBrhS)
+
 ## Required Kaggle settings (UI, before running)
 
 1. **Internet: ON** — Settings → Internet. Required for pip/npm/git downloads.
