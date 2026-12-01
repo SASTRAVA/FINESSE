@@ -1,3 +1,4 @@
+[readme.md](https://github.com/user-attachments/files/35696153/readme.md)
 # FINESSE
 
 FINESSE is a Python AI workspace for SASTRAVA. It combines role-aware AI agents,
