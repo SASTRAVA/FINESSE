@@ -126,6 +126,62 @@
     },
     {
       "authenticated": true,
+      "method": "GET",
+      "operation_id": "list_connectors_api_connectors_get",
+      "path": "/api/connectors",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": false,
+      "method": "GET",
+      "operation_id": "oauth_callback_api_connectors_oauth_callback_get",
+      "path": "/api/connectors/oauth/callback",
+      "public_reason": "OAuth callback is bound to an expiring, single-use tenant state and PKCE verifier.",
+      "security": []
+    },
+    {
+      "authenticated": true,
+      "method": "POST",
+      "operation_id": "oauth_start_api_connectors_oauth_start_post",
+      "path": "/api/connectors/oauth/start",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "DELETE",
+      "operation_id": "revoke_connector_api_connectors__provider___connector_id__delete",
+      "path": "/api/connectors/{provider}/{connector_id}",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "POST",
+      "operation_id": "sync_connector_api_connectors__provider___connector_id__sync_post",
+      "path": "/api/connectors/{provider}/{connector_id}/sync",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
       "method": "POST",
       "operation_id": "crm_generate_api_crm_generate_post",
       "path": "/api/crm/generate",

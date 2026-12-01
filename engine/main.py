@@ -18,57 +18,84 @@ Routes
   WS   /ws                     -> live event stream for the dashboard
 """
 from __future__ import annotations
+
 import asyncio
-import uuid
+import hmac
 import ipaddress
+import logging
 import re
 import time
-import logging
-import hmac
+import uuid
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import (FastAPI, Depends, HTTPException, UploadFile, File, Form, Request, WebSocket,
-                     WebSocketDisconnect, Response, Header)
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
-from .config import (cfg, validate_runtime_security, vercel_missing_auth_environment,
-                     vercel_missing_environment)
-from .auth import users, make_token, decode_token, role_of, can, ROLES
-from .auth.security import build_login_response, consume_mfa_challenge, mfa_required_for
-from .auth.security import LoginThrottle
-from .rag import store, ingest_text, ingest_file
-from .rag.upload_validator import (MAX_UPLOAD_BYTES, UploadValidationError,
-                                   validate_upload)
-from .rag.doc_lifecycle import document_lifecycle
-from .rag.embeddings import embedder
+from . import crawler
+from .agents import registry
+from .audit.pg_audit import audit_log
+from .auth import ROLES, can, decode_token, make_token, role_of, users
+from .auth.security import (
+    LoginThrottle,
+    build_login_response,
+    consume_mfa_challenge,
+    mfa_required_for,
+)
+from .compliance.services import compliance
+from .config import (
+    cfg,
+    validate_runtime_security,
+    vercel_missing_auth_environment,
+    vercel_missing_environment,
+)
+from .connectors.router import create_router as create_connector_router
+from .connectors.sync_worker import connector_sync_scheduler
+from .crm import STAGES, crm
+from .crm.leadgen import generate_leads
+from .db.storage import storage
+from .exports.deliverables import build_docx, resolve_verified_citations
+from .feature_flags import kill_switches
+from .knowledge.sastrava import SERVICES, catalog_response, infer_service_lines
 from .llm import llm, turbo
 from .llm.provider import DataEgressBlocked
-from .agents import registry
 from .mcp import mcp
-from .orchestra import orchestrator, bus
-from .crm import crm, STAGES
-from .crm.leadgen import generate_leads
-from .knowledge.sastrava import SERVICES, catalog_response, infer_service_lines
-from .sastrava.workflows import (
-    agent_allowed, build_consulting_directive, service_for,
+from .observability.logging import configure_json_logging
+from .observability.metrics import metrics
+from .orchestra import bus, orchestrator
+from .rag import ingest_file, ingest_text, store
+from .rag.doc_lifecycle import document_lifecycle
+from .rag.embeddings import embedder
+from .rag.upload_validator import (
+    MAX_UPLOAD_BYTES,
+    UploadValidationError,
+    validate_upload,
 )
-from . import crawler
-from .db.storage import storage
-from .security.toolchain import erasure_certificate
-from .security.ws_tickets import consume_ticket, issue_ticket
+from .safety_state import activate_emergency_stop
+from .sastrava.workflows import (
+    agent_allowed,
+    build_consulting_directive,
+    service_for,
+)
 from .security.jwks_manager import JWTKeyError, jwks_manager
 from .security.scim_router import router as _scim_router
-from .audit.pg_audit import audit_log
-from .safety_state import activate_emergency_stop
-from .feature_flags import kill_switches
-from .compliance.services import compliance
-from .exports.deliverables import build_docx, resolve_verified_citations
-from .observability.metrics import metrics
-from .observability.logging import configure_json_logging
+from .security.toolchain import erasure_certificate
+from .security.ws_tickets import consume_ticket, issue_ticket
 
 app = FastAPI(title="SASTRAVA FINESSE", version="0.1.0")
 if cfg.JSON_LOGGING:
@@ -414,8 +441,13 @@ async def _startup():
     except Exception as e:  # noqa: BLE001
         print(f"[startup] manifest skipped: {e}")
     n = crawler.start_background()
+    connector_tasks = 0
+    if cfg.DEPLOYMENT_MODE != "portable_ssd":
+        connector_sync_scheduler.start()
+        connector_tasks = 1
     await bus.emit("system", "core", "FINESSE online", backend=llm.backend_name(),
-                   store=store.backend_name(), embed=embedder.backend, bg_tasks=n)
+                   store=store.backend_name(), embed=embedder.backend,
+                   bg_tasks=n + connector_tasks)
 
 
 async def _seed_vercel_catalog() -> None:
@@ -446,6 +478,7 @@ async def _shutdown():
     _ready = False
     _draining = True
     if not cfg.IS_VERCEL:
+        await connector_sync_scheduler.stop()
         crawler.stop_background()
 
 
@@ -759,6 +792,7 @@ def _is_work(text: str) -> bool:
 
 # per-user rolling conversation memory so JARVIS holds a real dialogue
 from collections import deque  # noqa: E402
+
 _CONVO: dict[tuple[str, str, str, str], deque] = {}
 
 
@@ -1050,6 +1084,7 @@ async def graph_route(user: dict = Depends(require("read:all")), max_notes: int 
     if user.get("tenant_id", "default") != "default":
         raise HTTPException(403, "global vault graph is not enabled for tenant-scoped accounts")
     import time as _t
+
     import anyio
     from fastapi import Response
     now = _t.time()
@@ -1237,8 +1272,9 @@ def _lead_pub(l):
 async def reweave_route(user: dict = Depends(require("read:all"))):
     if user.get("tenant_id", "default") != "default":
         raise HTTPException(403, "vault-wide reweaving is restricted to the default tenant")
-    from .obsidian.weave import reweave
     import anyio
+
+    from .obsidian.weave import reweave
     stats = await anyio.to_thread.run_sync(reweave)
     return {"reweave": stats}
 
@@ -1565,10 +1601,13 @@ async def export_docx(body: DeliverableExportIn, user: dict = Depends(current_us
 
 # the galaxy's backend, powered entirely by FINESSE agents
 from .hub_api import router as _hub_router  # noqa: E402
+
 app.include_router(_hub_router)
 from .sales.router_v1 import router as _sales_router  # noqa: E402
+
 app.include_router(_sales_router)
 app.include_router(_scim_router)
+app.include_router(create_connector_router(current_user))
 
 
 @app.delete("/api/v1/knowledge/documents/{doc_id}")
@@ -1638,4 +1677,5 @@ if (_WORKSPACE_DIST / "index.html").exists():
 
 # Install instrumentation after the application's routes and middleware are registered.
 from .telemetry import configure_telemetry  # noqa: E402
+
 configure_telemetry(app)

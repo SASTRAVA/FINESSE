@@ -21,6 +21,7 @@ FINESSE brings together role-aware AI agents, tenant- and lane-scoped retrieval-
 ## Product direction
 
 - **Local-first business context:** Index an authorized Obsidian Markdown vault and retrieve permitted context through Qdrant. Local embeddings are available; hosted model requests may still transmit prompts and retrieved context to the configured provider.
+- **Read-only business connectors:** Tenant-scoped Google Drive and SharePoint OAuth, incremental sync, provider ACL checks, source-linked citations, and connector-specific purge are documented in [docs/CONNECTOR_ONBOARDING.md](docs/CONNECTOR_ONBOARDING.md). Connector onboarding remains an opt-in prototype feature.
 - **Governed automation:** Keep external write actions behind explicit Gatekeeper approval. Sales workflows use synthetic data by default, and live integrations require separate configuration and authorization.
 - **Consulting workflows:** Organize SASTRAVA's six service lines around Listen, Shape, and Deliver, with outputs presented as reviewable plans rather than guaranteed outcomes.
 - **Portable deployment:** Run a local, loopback-only server from a portable SSD with Docker Compose. This is a host-assisted container deployment, not a bootable operating system; see [deploy/PORTABLE_SSD.md](deploy/PORTABLE_SSD.md).
@@ -74,7 +75,7 @@ The conjunction engine selects review-only workflow plans and explicitly
 reports that it performed no external side effects. `engine/db/storage.py`
 provides tenant-keyed SQLite JSON persistence in local and test environments.
 With PostgreSQL 16+, startup applies pending migrations, checks that the app
-role cannot bypass RLS, and verifies all 50 tenant tables have forced RLS
+role cannot bypass RLS, and verifies all tenant tables have forced RLS
 policies. Append-only audit events and heads have separate tenant RLS policies.
 `ENVIRONMENT=production` refuses SQLite and `/tmp` fallback.
 `REDIS_URL` enables shared login throttling, atomic Gatekeeper nonces, and

@@ -7,9 +7,10 @@ lane and sensitivity metadata. The retriever enforces authorization before any
 stored text is returned to a caller.
 """
 from __future__ import annotations
-import uuid
+
 import math
 import re
+import uuid
 from typing import List, Optional
 
 from ..config import cfg
@@ -242,7 +243,11 @@ class VectorStore:
         scoped_filter["tenant_id"] = tenant_id
         if self._client is not None:
             from qdrant_client.models import (
-                Filter, FieldCondition, MatchAny, MatchValue, MinShould,
+                FieldCondition,
+                Filter,
+                MatchAny,
+                MatchValue,
+                MinShould,
             )
             exact = {key: value for key, value in scoped_filter.items()
                      if key not in {"sensitivity_allowed", "acl_principal_ids", "is_active"}}
@@ -304,7 +309,11 @@ class VectorStore:
                 updates = {}
                 if "is_active" not in payload:
                     updates["is_active"] = True
-                if "acl_restricted" not in payload:
+                if payload.get("source") in {"gdrive", "sharepoint"}:
+                    updates["acl_restricted"] = True
+                    updates.setdefault("acl_principal_ids", payload.get("acl_principal_ids", []))
+                if ("acl_restricted" not in payload
+                        and payload.get("source") not in {"gdrive", "sharepoint"}):
                     owner = payload.get("owner") or payload.get("injected_by")
                     restricted = payload.get("source") in owner_scoped and bool(owner)
                     updates["acl_restricted"] = restricted
@@ -347,13 +356,11 @@ class VectorStore:
                 wait=True)
         return len(point_ids)
 
-    async def update_point_acl(self, point_ids: list[str | int],
-                               acl_principal_ids: list[str]) -> None:
-        if not point_ids:
+    async def update_point_metadata(self, point_ids: list[str | int],
+                                    payload: dict) -> None:
+        if not point_ids or not payload:
             return
         await self.init()
-        payload = {"acl_principal_ids": acl_principal_ids,
-                   "acl_restricted": bool(acl_principal_ids)}
         if self._client is None:
             selected = set(point_ids)
             for index, (point_id, vector, current) in enumerate(self._mem._pts):
@@ -366,12 +373,21 @@ class VectorStore:
                 collection_name=self.name, payload=payload,
                 points=PointIdsList(points=point_ids[offset:offset + 256]), wait=True)
 
+    async def update_point_acl(self, point_ids: list[str | int],
+                               acl_principal_ids: list[str], *,
+                               acl_restricted: bool | None = None) -> None:
+        await self.update_point_metadata(point_ids, {
+            "acl_principal_ids": acl_principal_ids,
+            "acl_restricted": (bool(acl_principal_ids) if acl_restricted is None
+                               else acl_restricted),
+        })
+
     async def count(self, tenant_id: str) -> int:
         if not isinstance(tenant_id, str) or not tenant_id.strip():
             raise ValueError("tenant_id is required for vector count")
         await self.init()
         if self._client is not None:
-            from qdrant_client.models import Filter, FieldCondition, MatchValue
+            from qdrant_client.models import FieldCondition, Filter, MatchValue
             tenant_filter = Filter(must=[FieldCondition(
                 key="tenant_id", match=MatchValue(value=tenant_id))])
             return (await self._client.count(
@@ -421,7 +437,12 @@ class VectorStore:
         await self.init()
         if self._client is None:
             return self._mem.delete_tenant(tenant_id)
-        from qdrant_client.models import Filter, FieldCondition, MatchValue, PointIdsList
+        from qdrant_client.models import (
+            FieldCondition,
+            Filter,
+            MatchValue,
+            PointIdsList,
+        )
         scoped = Filter(must=[FieldCondition(key="tenant_id", match=MatchValue(value=tenant_id))])
         point_ids = []
         offset = None

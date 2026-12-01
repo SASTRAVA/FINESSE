@@ -20,6 +20,8 @@ class CitationRecord:
     snippet_preview: str
     lane: str
     sensitivity: str
+    external_file_id: str | None
+    last_modified: str | None
     external_url_or_vault_path: str | None
 
     def as_dict(self) -> dict:
@@ -38,6 +40,8 @@ def citation_record(cite_id: str, payload: dict, snippet: str) -> CitationRecord
         char_end=payload.get("char_end") if isinstance(payload.get("char_end"), int) else None,
         snippet_preview=snippet[:280], lane=str(payload.get("lane", "general")),
         sensitivity=str(payload.get("sensitivity", "internal")),
+        external_file_id=payload.get("external_file_id"),
+        last_modified=payload.get("last_modified"),
         external_url_or_vault_path=(payload.get("external_url") or payload.get("vault_path")),
     )
 

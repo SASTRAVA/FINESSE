@@ -4,8 +4,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from pathlib import Path
 import sys
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -28,6 +28,7 @@ PUBLIC_REASONS = {
     ("GET", "/healthz"): "Liveness probe returns only a generic alive status.",
     ("GET", "/readyz"): "Readiness probe returns only process readiness and backend name.",
     ("GET", "/api/health"): "Setup diagnostic returns only missing setting names, never values.",
+    ("GET", "/api/connectors/oauth/callback"): "OAuth callback is bound to an expiring, single-use tenant state and PKCE verifier.",
     ("GET", "/api/v1/platform/runtime"): "Public deployment readiness booleans and counts only.",
     ("POST", "/hubapi/token"): "Credential exchange; login throttling and password verification apply.",
     ("GET", "/hubapi/swarm/clusters"): "Public static agent catalog; contains no tenant data.",

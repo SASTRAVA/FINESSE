@@ -11,7 +11,9 @@ brain, AND mirrored to the Obsidian vault so you get live graph mapping of what
 was fed in and by whom.
 """
 from __future__ import annotations
+
 import asyncio
+import hashlib
 import re
 import time
 from pathlib import Path
@@ -109,8 +111,11 @@ async def _store_chunks(chunks: List[str], meta: dict, full_text: str) -> dict:
         source_label=meta.get("source"), external_id=meta.get("external_id", meta["title"]),
         title=meta["title"], lane=meta["lane"], sensitivity=meta["sensitivity"],
         actor=meta.get("injected_by", ""),
-        acl_principal_ids=(meta.get("acl_principal_ids") or
-                           ([meta["owner"]] if meta.get("owner") else None)))
+        acl_principal_ids=(meta["acl_principal_ids"]
+                           if "acl_principal_ids" in meta else
+                           ([meta["owner"]] if meta.get("owner") else None)),
+        connector_id=meta.get("connector_id"),
+        source_metadata=meta.get("source_metadata"))
     return {"chunks": len(chunks), "ids": document.get("point_ids", []),
             "doc_id": document["doc_id"], "version": document["current_version"], **meta}
 
@@ -120,7 +125,9 @@ async def ingest_text(text: str, *, title: str, role: str, injected_by: str,
                       sensitivity: str | None = None,
                       tenant_id: str = "default",
                       acl_principal_ids: list[str] | None = None,
-                      external_id: str | None = None) -> dict:
+                      external_id: str | None = None,
+                      connector_id: str | None = None,
+                      source_metadata: dict | None = None) -> dict:
     """Ingest raw text / a pasted requirement / a prompt (human-typed)."""
     from ..auth.rbac import SENSITIVITY_LEVELS, role_of
     document_lane = lane or role
@@ -140,6 +147,10 @@ async def ingest_text(text: str, *, title: str, role: str, injected_by: str,
         meta["acl_principal_ids"] = list(acl_principal_ids)
     if external_id is not None:
         meta["external_id"] = external_id
+    if connector_id is not None:
+        meta["connector_id"] = connector_id
+    if source_metadata is not None:
+        meta["source_metadata"] = dict(source_metadata)
     if source not in {"crawl", "skill_harvest", "vault"}:
         meta["owner"] = injected_by
     result = await _store_chunks(chunks, meta, text)
@@ -163,13 +174,19 @@ def _mirror_to_vault(title: str, text: str, meta: dict) -> None:
     """Write a note into 11_Knowledge_Base so Obsidian's graph shows the new input."""
     try:
         safe = re.sub(r"[^\w\- ]", "_", title)[:80] or "untitled"
-        folder = (cfg.VAULT / "11_Knowledge_Base" / "_Injected"
-                  if meta.get("tenant_id", "default") == "default"
-                  else cfg.VAULT / "_Tenants" / re.sub(
-                      r"[^\w\- ]", "_", str(meta["tenant_id"]))[:128]
-                  / "11_Knowledge_Base" / "_Injected")
+        tenant_root = (cfg.VAULT if meta.get("tenant_id", "default") == "default"
+                       else cfg.VAULT / "_Tenants" / re.sub(
+                           r"[^a-zA-Z0-9_-]", "_", str(meta["tenant_id"]))[:128])
+        if meta.get("source") in {"gdrive", "sharepoint"} and meta.get("connector_id"):
+            connector_id = re.sub(r"[^a-zA-Z0-9_-]", "_", str(meta["connector_id"]))[:128]
+            folder = (tenant_root / "11_Knowledge_Base" / "_Connectors" / connector_id)
+        else:
+            folder = tenant_root / "11_Knowledge_Base" / "_Injected"
         folder.mkdir(parents=True, exist_ok=True)
-        note = folder / f"{safe}.md"
+        external_id = str(meta.get("external_id", ""))
+        file_key = hashlib.sha256(external_id.encode("utf-8")).hexdigest()[:24]
+        note_name = file_key if meta.get("source") in {"gdrive", "sharepoint"} else safe
+        note = folder / f"{note_name}.md"
         front = ("---\n"
                  f"title: {title}\n"
                  f"role: {meta.get('role')}\n"
@@ -181,4 +198,6 @@ def _mirror_to_vault(title: str, text: str, meta: dict) -> None:
                  "---\n\n")
         note.write_text(front + text, encoding="utf-8")
     except Exception as e:  # noqa: BLE001
+        if meta.get("source") in {"gdrive", "sharepoint"}:
+            raise
         print(f"[ingest] vault mirror failed: {e}")
