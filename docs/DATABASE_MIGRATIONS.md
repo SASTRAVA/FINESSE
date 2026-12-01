@@ -11,6 +11,12 @@ dedicated internal tenant context and must not be queried from user-facing
 routes; connector credentials and business content remain in each tenant's
 own records.
 
+Automation workers add tenant-RLS policies for step-effect records and reviewer
+grants, plus a metadata-only worker index (`016_automation_worker_rls.sql`).
+The index uses an internal tenant context for opaque tenant/job pointers only;
+job payloads, approval state, step outcomes, and audit records stay in the
+owning tenant's RLS scope.
+
 For schema changes that may take locks, use an expand/backfill/switch/contract
 sequence: add compatible nullable structures first, backfill in bounded batches,
 deploy code that supports both schemas, switch reads/writes, and only remove old

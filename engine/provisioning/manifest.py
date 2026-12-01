@@ -302,6 +302,10 @@ class AutomationPackRegistry:
             prior_version = pin.get("active_version")
             next_history = list(pin.get("history", [])) if history is None else list(history)
             if prior_version == version:
+                from ..orchestra.automation_worker import AutomationScheduler
+                AutomationScheduler(self.repository).register_pack(
+                    tenant_id, pack_id, version, record["manifest_sha256"],
+                    manifest.automations)
                 return pin
             if prior_version and push_current:
                 next_history.append(prior_version)
@@ -312,8 +316,13 @@ class AutomationPackRegistry:
                 "history": next_history,
                 "updated_at": time.time(),
             }
-            return self.repository.put(
+            result = self.repository.put(
                 "tenant_automation_pack_pins", tenant_id, pack_id, updated)
+            from ..orchestra.automation_worker import AutomationScheduler
+            AutomationScheduler(self.repository).register_pack(
+                tenant_id, pack_id, version, record["manifest_sha256"],
+                manifest.automations)
+            return result
 
     @staticmethod
     def _validate_pack_reference(pack_id: str, version: str | None = None) -> None:

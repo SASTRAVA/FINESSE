@@ -743,6 +743,66 @@
     {
       "authenticated": true,
       "method": "GET",
+      "operation_id": "pending_automation_approvals_api_v1_automations_runs_pending_approval_get",
+      "path": "/api/v1/automations/runs/pending-approval",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "GET",
+      "operation_id": "list_sastrava_reviewer_grants_api_v1_automations_sastrava_reviewer_grants_get",
+      "path": "/api/v1/automations/sastrava-reviewer-grants",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "POST",
+      "operation_id": "grant_sastrava_reviewer_api_v1_automations_sastrava_reviewer_grants_post",
+      "path": "/api/v1/automations/sastrava-reviewer-grants",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "DELETE",
+      "operation_id": "revoke_sastrava_reviewer_api_v1_automations_sastrava_reviewer_grants__staff_id__delete",
+      "path": "/api/v1/automations/sastrava-reviewer-grants/{staff_id}",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "POST",
+      "operation_id": "run_manual_automation_api_v1_automations__pack_id___automation_id__run_post",
+      "path": "/api/v1/automations/{pack_id}/{automation_id}/run",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "GET",
       "operation_id": "calendar_meetings_api_v1_calendar_meetings_get",
       "path": "/api/v1/calendar/meetings",
       "public_reason": null,
@@ -1143,8 +1203,32 @@
     {
       "authenticated": true,
       "method": "POST",
+      "operation_id": "approve_automation_job_api_v1_jobs__job_id__approve_post",
+      "path": "/api/v1/jobs/{job_id}/approve",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "POST",
       "operation_id": "cancel_job_api_v1_jobs__job_id__cancel_post",
       "path": "/api/v1/jobs/{job_id}/cancel",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "POST",
+      "operation_id": "reject_automation_job_api_v1_jobs__job_id__reject_post",
+      "path": "/api/v1/jobs/{job_id}/reject",
       "public_reason": null,
       "security": [
         {

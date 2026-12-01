@@ -445,9 +445,11 @@ async def _startup():
     if cfg.DEPLOYMENT_MODE != "portable_ssd":
         connector_sync_scheduler.start()
         connector_tasks = 1
+    from .orchestra.automation_worker import automation_scheduler
+    automation_scheduler.start()
     await bus.emit("system", "core", "FINESSE online", backend=llm.backend_name(),
                    store=store.backend_name(), embed=embedder.backend,
-                   bg_tasks=n + connector_tasks)
+                   bg_tasks=n + connector_tasks + 1)
 
 
 async def _seed_vercel_catalog() -> None:
@@ -479,6 +481,8 @@ async def _shutdown():
     _draining = True
     if not cfg.IS_VERCEL:
         await connector_sync_scheduler.stop()
+        from .orchestra.automation_worker import automation_scheduler
+        await automation_scheduler.stop()
         crawler.stop_background()
 
 

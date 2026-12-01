@@ -1,55 +1,81 @@
 """Authenticated, tenant-scoped, sandbox-first sales and platform APIs."""
 from __future__ import annotations
 
-import time
-import re
 import hashlib
 import json
-import jwt
+import re
+import time
 from datetime import datetime
-from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+import jwt
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import Response
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import PyJWTError
 
 from ..auth.security import (
-    build_login_response, decode_token, make_token, make_gatekeeper_approval,
+    build_login_response,
+    decode_token,
+    make_gatekeeper_approval,
+    make_token,
     mfa_required_for,
     verify_gatekeeper_approval,
 )
-from ..config import cfg, vercel_missing_auth_environment
 from ..auth.users import users
+from ..config import cfg, vercel_missing_auth_environment
 from ..db.storage import storage
 from ..db.tenant_secrets import TenantSecretStore
 from ..knowledge.universal_catalog import REPOSITORY_SEEDS, certify_candidate
 from ..mcp.base import mcp
-from ..orchestra.langgraph_conjunction import conjunction_engine
+from ..orchestra.automation_worker import automation_scheduler
 from ..orchestra.jobs import jobs
+from ..orchestra.langgraph_conjunction import conjunction_engine
+from ..provisioning.manifest import ManifestRejected
 from ..rag.store import store as vector_store
-from ..security.toolchain import create_target_challenge, verify_target_challenge
-from ..security.toolchain import safe_scan_profile
 from ..safety_state import activate_emergency_stop, emergency_stop_active
+from ..security.toolchain import (
+    create_target_challenge,
+    safe_scan_profile,
+    verify_target_challenge,
+)
 from .analytics import funnel
 from .command_parser import parse_sales_command
 from .email_engine import generate_email_draft
 from .lead_engine import generate_sandbox_leads
 from .models import (
-    AgentCommandIn, CampaignCreateIn, CampaignPlanIn, ConsentIn, EmailDraftIn,
-    LeadGenerateIn, LoginIn, MemoryPatternIn, VoiceCallIn,
+    AgentCommandIn,
+    AutomationReviewerGrantIn,
+    CampaignCreateIn,
+    CampaignPlanIn,
+    ConsentIn,
+    EmailDraftIn,
+    LeadGenerateIn,
+    LoginIn,
+    MemoryPatternIn,
+    VoiceCallIn,
+)
+from .providers import (
+    CalendarSync,
+    EmailDelivery,
+    LeadEnrichment,
+    ProviderPolicyError,
+    VoiceDelivery,
+    build_voice_callback_url,
+    create_calendar_invite,
+    scrub_external_secrets,
+    scrub_provider_text,
+    verify_twilio_signature,
+    verify_webhook_signature,
 )
 from .services_catalog import SERVICES, get_service
 from .voice_engine import prepare_voice_call
-from .providers import (
-    CalendarSync, EmailDelivery, LeadEnrichment, ProviderPolicyError, VoiceDelivery,
-    build_voice_callback_url, create_calendar_invite, scrub_external_secrets,
-    scrub_provider_text, verify_twilio_signature, verify_webhook_signature,
-)
 
 router = APIRouter(prefix="/api/v1", tags=["enterprise-platform"])
 _bearer = HTTPBearer(auto_error=False)
 _CAMPAIGN_ROLES = {"CEO", "COO", "Sales Manager", "sales_manager", "admin"}
 _READ_ROLES = {"CEO", "COO", "Sales Manager", "Sales Representative", "Analyst",
                "sales_manager", "sales_rep", "analyst", "admin"}
+_AUTOMATION_REVIEW_ROLES = {"CEO", "Administrator", "admin"}
 
 
 def current_sales_user(credentials: HTTPAuthorizationCredentials | None = Depends(_bearer)):
@@ -780,7 +806,99 @@ async def audit_logs(user: dict = Depends(current_sales_user)):
 async def list_dead_letter_jobs(user: dict = Depends(current_sales_user)):
     _require_role(user, _CAMPAIGN_ROLES)
     return {"queue": [record for record in storage.list("jobs", _tenant(user), limit=1000)
-                      if record.get("status") == "dead_letter"]}
+                      if record.get("status") in {"dead_letter", "needs_reconciliation"}]}
+
+
+@router.post("/automations/{pack_id}/{automation_id}/run")
+async def run_manual_automation(pack_id: str, automation_id: str,
+                                user: dict = Depends(current_sales_user),
+                                idempotency_key: str | None = Header(
+                                    default=None, alias="Idempotency-Key")):
+    if not idempotency_key:
+        raise HTTPException(400, "Idempotency-Key header is required")
+    try:
+        job = automation_scheduler.enqueue_manual(
+            _tenant(user), pack_id, automation_id,
+            actor_sub=str(user.get("sub", "")),
+            actor_role=str(user.get("role", "")),
+            request_key=idempotency_key)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except (ManifestRejected, ValueError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"job_id": job.id, "status": job.status, "idempotency_key": job.idempotency_key}
+
+
+@router.get("/automations/runs/pending-approval")
+async def pending_automation_approvals(user: dict = Depends(current_sales_user)):
+    _require_role(user, _AUTOMATION_REVIEW_ROLES)
+    tenant_id = _tenant(user)
+    records = storage.list("jobs", tenant_id, limit=1000)
+    pending = [{
+        "job_id": item["id"],
+        "pack_id": item.get("payload", {}).get("pack_id"),
+        "automation_id": item.get("payload", {}).get("automation_id"),
+        "trigger": item.get("payload", {}).get("trigger"),
+        "requested_by": item.get("actor_sub"),
+        "created_at": item.get("created_at"),
+    } for item in records if item.get("status") == "PENDING_APPROVAL"]
+    return {"runs": pending}
+
+
+@router.post("/jobs/{job_id}/approve")
+async def approve_automation_job(job_id: str, user: dict = Depends(current_sales_user)):
+    _require_role(user, _AUTOMATION_REVIEW_ROLES)
+    reviewer_id = str(user.get("sub", ""))
+    try:
+        job = automation_scheduler.approve_job(_tenant(user), job_id, reviewer_id)
+    except KeyError as exc:
+        raise HTTPException(404, "job not found") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return job.__dict__
+
+
+@router.post("/jobs/{job_id}/reject")
+async def reject_automation_job(job_id: str, user: dict = Depends(current_sales_user)):
+    _require_role(user, _AUTOMATION_REVIEW_ROLES)
+    reviewer_id = str(user.get("sub", ""))
+    try:
+        job = automation_scheduler.reject_job(_tenant(user), job_id, reviewer_id)
+    except KeyError as exc:
+        raise HTTPException(404, "job not found") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return job.__dict__
+
+
+@router.get("/automations/sastrava-reviewer-grants")
+async def list_sastrava_reviewer_grants(user: dict = Depends(current_sales_user)):
+    _require_role(user, _AUTOMATION_REVIEW_ROLES)
+    return {"grants": automation_scheduler.list_sastrava_reviewer_grants(_tenant(user))}
+
+
+@router.post("/automations/sastrava-reviewer-grants")
+async def grant_sastrava_reviewer(body: AutomationReviewerGrantIn,
+                                  user: dict = Depends(current_sales_user)):
+    _require_role(user, _AUTOMATION_REVIEW_ROLES)
+    try:
+        return automation_scheduler.grant_sastrava_reviewer(
+            _tenant(user), body.staff_id, str(user.get("sub", "")))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.delete("/automations/sastrava-reviewer-grants/{staff_id}")
+async def revoke_sastrava_reviewer(staff_id: str,
+                                   user: dict = Depends(current_sales_user)):
+    _require_role(user, _AUTOMATION_REVIEW_ROLES)
+    try:
+        return automation_scheduler.revoke_sastrava_reviewer(
+            _tenant(user), staff_id, str(user.get("sub", "")))
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @router.get("/jobs/{job_id}")

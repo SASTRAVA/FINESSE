@@ -77,7 +77,8 @@ class ToolRegistry:
     async def dispatch(self, name: str, args: dict, *, lane: str, actor: str,
                        approve_writes: bool = False, tainted: bool = False,
                        approval_token: str = "", user_id: str = "",
-                       user_role: str = "", tenant_id: str) -> ToolResult:
+                       user_role: str = "", tenant_id: str,
+                       idempotency_key: str = "") -> ToolResult:
         if not isinstance(tenant_id, str) or not tenant_id.strip():
             raise ValueError("tenant_id is required for tool dispatch")
         from ..safety_state import emergency_stop_active
@@ -113,6 +114,8 @@ class ToolRegistry:
                 kwargs["user_role"] = user_role or lane
             if "tenant_id" in inspect.signature(tool.run).parameters:
                 kwargs["tenant_id"] = tenant_id
+            if "idempotency_key" in inspect.signature(tool.run).parameters:
+                kwargs["idempotency_key"] = idempotency_key
             res = await tool.run(**kwargs)
         except Exception as e:  # noqa: BLE001
             self._audit(name, args, lane, actor, "exception", tenant_id)

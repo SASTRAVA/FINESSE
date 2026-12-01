@@ -23,42 +23,48 @@ class HashChainedAuditLog:
     def append(self, tenant_id: str, payload: dict) -> dict:
         if not tenant_id.strip() or not isinstance(payload, dict) or not payload:
             raise ValueError("tenant_id and a non-empty audit payload are required")
+        with self.repository.transaction(tenant_id) as connection:
+            return self.append_in_transaction(tenant_id, payload, connection)
+
+    def append_in_transaction(self, tenant_id: str, payload: dict, connection) -> dict:
+        """Append using a caller's tenant-scoped transaction for atomic state changes."""
+        if not tenant_id.strip() or not isinstance(payload, dict) or not payload:
+            raise ValueError("tenant_id and a non-empty audit payload are required")
         event_id = uuid.uuid4().hex
         created_at = time.time()
-        with self.repository.transaction(tenant_id) as connection:
-            if not self.repository._is_postgres:
-                connection.execute(
-                    "INSERT OR IGNORE INTO audit_heads(tenant_id, sequence, current_hash) "
-                    "VALUES (?, 0, ?)", (tenant_id, _ZERO_HASH))
-            else:
-                connection.execute(
-                    "INSERT INTO audit_heads(tenant_id, sequence, current_hash) "
-                    "VALUES (?, 0, ?) ON CONFLICT (tenant_id) DO NOTHING",
-                    (tenant_id, _ZERO_HASH))
-            head_query = "SELECT sequence, current_hash FROM audit_heads WHERE tenant_id=?"
-            if self.repository._is_postgres:
-                head_query += " FOR UPDATE"
-            head = connection.execute(self.repository._sql(head_query), (tenant_id,)).fetchone()
-            sequence = int(head["sequence"]) + 1
-            previous_hash = str(head["current_hash"])
-            envelope = {"tenant_id": tenant_id, "sequence": sequence,
-                        "event_id": event_id, "previous_hash": previous_hash,
-                        "created_at": created_at, "payload": payload}
-            event_hash = hashlib.sha256(_canonical(envelope)).hexdigest()
-            data = json.dumps(payload, sort_keys=True, separators=(",", ":"),
-                              ensure_ascii=False)
-            insert = (
-                "INSERT INTO audit_events(tenant_id, sequence, event_id, previous_hash, "
-                "event_hash, payload_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
-            )
-            if self.repository._is_postgres:
-                insert = insert.replace(
-                    "VALUES (?, ?, ?, ?, ?, ?, ?)", "VALUES (?, ?, ?, ?, ?, ?::jsonb, ?)")
-            connection.execute(self.repository._sql(insert),
-                (tenant_id, sequence, event_id, previous_hash, event_hash, data, created_at))
-            connection.execute(self.repository._sql(
-                "UPDATE audit_heads SET sequence=?, current_hash=? WHERE tenant_id=?"),
-                (sequence, event_hash, tenant_id))
+        if not self.repository._is_postgres:
+            connection.execute(
+                "INSERT OR IGNORE INTO audit_heads(tenant_id, sequence, current_hash) "
+                "VALUES (?, 0, ?)", (tenant_id, _ZERO_HASH))
+        else:
+            connection.execute(
+                "INSERT INTO audit_heads(tenant_id, sequence, current_hash) "
+                "VALUES (?, 0, ?) ON CONFLICT (tenant_id) DO NOTHING",
+                (tenant_id, _ZERO_HASH))
+        head_query = "SELECT sequence, current_hash FROM audit_heads WHERE tenant_id=?"
+        if self.repository._is_postgres:
+            head_query += " FOR UPDATE"
+        head = connection.execute(self.repository._sql(head_query), (tenant_id,)).fetchone()
+        sequence = int(head["sequence"]) + 1
+        previous_hash = str(head["current_hash"])
+        envelope = {"tenant_id": tenant_id, "sequence": sequence,
+                    "event_id": event_id, "previous_hash": previous_hash,
+                    "created_at": created_at, "payload": payload}
+        event_hash = hashlib.sha256(_canonical(envelope)).hexdigest()
+        data = json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                          ensure_ascii=False)
+        insert = (
+            "INSERT INTO audit_events(tenant_id, sequence, event_id, previous_hash, "
+            "event_hash, payload_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+        )
+        if self.repository._is_postgres:
+            insert = insert.replace(
+                "VALUES (?, ?, ?, ?, ?, ?, ?)", "VALUES (?, ?, ?, ?, ?, ?::jsonb, ?)")
+        connection.execute(self.repository._sql(insert),
+            (tenant_id, sequence, event_id, previous_hash, event_hash, data, created_at))
+        connection.execute(self.repository._sql(
+            "UPDATE audit_heads SET sequence=?, current_hash=? WHERE tenant_id=?"),
+            (sequence, event_hash, tenant_id))
         return {**envelope, "event_hash": event_hash}
 
     def list_recent(self, tenant_id: str, limit: int = 100) -> list[dict]:

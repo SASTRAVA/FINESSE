@@ -66,3 +66,7 @@ class ConsentIn(BaseModel):
     purpose: str = Field(min_length=1, max_length=100)
     consented: bool
     evidence_reference: str = Field(min_length=1, max_length=500)
+
+
+class AutomationReviewerGrantIn(BaseModel):
+    staff_id: str = Field(min_length=1, max_length=256)

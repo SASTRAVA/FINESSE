@@ -380,7 +380,12 @@ class GoogleDriveConnector(EnterpriseConnector):
                     skipped += 1
                     continue
                 synced += 1
-            state["delta_cursor"] = next_cursor or cursor
+            committed_cursor = next_cursor or cursor
+            if committed_cursor and committed_cursor != cursor:
+                from ..orchestra.automation_worker import AutomationScheduler
+                AutomationScheduler(self.repository).register_connector_event(
+                    tenant_id, connector_id, self.provider, committed_cursor)
+            state["delta_cursor"] = committed_cursor
             state["last_sync_at"] = time.time()
             state["last_sync_error"] = "unsupported_files_skipped" if skipped else None
             state["last_sync_skipped_count"] = skipped
@@ -509,7 +514,12 @@ class SharePointConnector(EnterpriseConnector):
                     synced += 1
                 url = payload.get("@odata.nextLink")
                 next_cursor = payload.get("@odata.deltaLink") or next_cursor
-            state["delta_cursor"] = next_cursor or cursor
+            committed_cursor = next_cursor or cursor
+            if committed_cursor and committed_cursor != cursor:
+                from ..orchestra.automation_worker import AutomationScheduler
+                AutomationScheduler(self.repository).register_connector_event(
+                    tenant_id, connector_id, self.provider, committed_cursor)
+            state["delta_cursor"] = committed_cursor
             state["last_sync_at"] = time.time()
             state["last_sync_error"] = "unsupported_files_skipped" if skipped else None
             state["last_sync_skipped_count"] = skipped
