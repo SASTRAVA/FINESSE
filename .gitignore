@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 !.env.portable.example
+!deploy/virtual_server/.env.template
 # runtime data
 data/
 vault/

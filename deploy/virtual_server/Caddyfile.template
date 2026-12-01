@@ -1,0 +1,14 @@
+__DOMAIN__ {
+    encode zstd gzip
+    # Caddy runs inside the Compose network. The API sees 172.28.0.2 as the
+    # direct peer and trusts it for X-Forwarded-For/X-Forwarded-Proto.
+    reverse_proxy api:8600
+
+    header {
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        -Server
+    }
+}

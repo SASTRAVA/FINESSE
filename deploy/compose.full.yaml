@@ -1,0 +1,56 @@
+# Full-stack overlay for FINESSE.
+#
+# Use together with deploy/compose.yaml:
+#   docker compose --env-file .env -f deploy/compose.yaml -f deploy/compose.full.yaml up -d --build
+#
+# Adds a remote Qdrant service and switches the API/worker from embedded vectors
+# to the shared cluster. PostgreSQL and Redis are already provided by compose.yaml.
+
+services:
+  api:
+    environment:
+      QDRANT_MODE: server
+      QDRANT_URL: http://qdrant:6333
+      QDRANT_COLLECTION: ${QDRANT_COLLECTION:-sastrava_brain}
+      QDRANT_HYBRID_ENABLED: ${QDRANT_HYBRID_ENABLED:-false}
+      QDRANT_FUSION: ${QDRANT_FUSION:-RRF}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+
+  security-worker:
+    environment:
+      QDRANT_MODE: server
+      QDRANT_URL: http://qdrant:6333
+      QDRANT_COLLECTION: ${QDRANT_COLLECTION:-sastrava_brain}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+
+  qdrant:
+    image: qdrant/qdrant:v1.15.4
+    volumes:
+      - qdrant-storage:/qdrant/storage
+    # Internal-only: the API reaches it over the Compose network. Published on
+    # loopback solely so operators can run local verification scripts.
+    ports:
+      - "127.0.0.1:6333:6333"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+volumes:
+  qdrant-storage:

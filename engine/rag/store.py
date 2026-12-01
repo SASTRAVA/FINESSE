@@ -271,6 +271,13 @@ class VectorStore:
                     limit=limit, with_payload=True,
                 )
                 return [(point.score, point.payload or {}) for point in res.points]
+            if hasattr(self._client, "query_points"):
+                res = await self._client.query_points(
+                    collection_name=self.name, query=qv, query_filter=qfilter,
+                    limit=limit, with_payload=True,
+                )
+                return [(point.score, point.payload or {}) for point in res.points]
+            # qdrant-client < 1.10 compatibility fallback.
             res = await self._client.search(self.name, query_vector=qv, limit=limit,
                                             query_filter=qfilter)
             return [(r.score, r.payload) for r in res]

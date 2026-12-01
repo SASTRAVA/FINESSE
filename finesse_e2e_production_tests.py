@@ -7,6 +7,7 @@ live services are separately validated by the deployment runbook and health prob
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import sys
 import tempfile
@@ -41,7 +42,8 @@ class ProductionContractSuites(unittest.TestCase):
         bindings = [(method, prefix + route.path) for route, prefix in routes
                     if prefix + route.path not in doc_routes
                     for method in route.methods or () if method not in {"HEAD", "OPTIONS"}]
-        self.assertEqual(len(bindings), 164)
+        inventory = json.loads((ROOT / "docs/security/route_auth_inventory.json").read_text())
+        self.assertEqual(len(bindings), len(inventory["http_operations"]))
         self.assertTrue(any(path.startswith("/api/v1/") for _, path in bindings))
 
     def test_suite_02_postgres_rls_schema(self):
