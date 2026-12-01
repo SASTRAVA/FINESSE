@@ -1,0 +1,71 @@
+{
+  "schema_version": "1",
+  "pack_id": "starter_growth",
+  "version": "1.0.0",
+  "required_connectors": [
+    "github"
+  ],
+  "automations": [
+    {
+      "automation_id": "weekly_growth_brief",
+      "name": "Weekly growth brief",
+      "description": "Summarize business goals, KPIs, and blockers from the tenant's approved knowledge.",
+      "trigger": "weekly",
+      "steps": [
+        {
+          "capability": "vault_search",
+          "inputs": {
+            "query": "Summarize the tenant's current growth goals, KPI results, and documented blockers."
+          }
+        }
+      ],
+      "permissions": [
+        "tool:vault_search:invoke"
+      ],
+      "external_side_effects": [],
+      "approval_required": false
+    },
+    {
+      "automation_id": "market_signal_digest",
+      "name": "Market signal digest",
+      "description": "Prepare a weekly public-web research digest for human review.",
+      "trigger": "weekly",
+      "steps": [
+        {
+          "capability": "web_search",
+          "inputs": {
+            "query": "Recent market trends and growth opportunities relevant to the tenant's industry."
+          }
+        }
+      ],
+      "permissions": [
+        "tool:web_search:invoke"
+      ],
+      "external_side_effects": [],
+      "approval_required": false
+    },
+    {
+      "automation_id": "propose_growth_issue",
+      "name": "Propose a growth follow-up issue",
+      "description": "Propose creating a GitHub issue for a reviewed growth action; never create it without approval.",
+      "trigger": "manual",
+      "steps": [
+        {
+          "capability": "github_create_issue",
+          "inputs": {
+            "repo": "example/replace-with-tenant-repository",
+            "title": "Review proposed business growth action",
+            "body": "Replace this sample with the evidence-grounded action approved by the tenant."
+          }
+        }
+      ],
+      "permissions": [
+        "tool:github_create_issue:invoke"
+      ],
+      "external_side_effects": [
+        "github_issue_create"
+      ],
+      "approval_required": true
+    }
+  ]
+}

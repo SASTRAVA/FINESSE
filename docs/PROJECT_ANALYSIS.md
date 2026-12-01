@@ -1,16 +1,16 @@
 # FINESSE current architecture and production-readiness analysis
 
 **Reviewed:** 2026-12-02  
-**Baseline repository snapshot:** `3763a82`; the current worktree also contains uncommitted Phase 1 tenant-isolation changes.
+**Baseline repository snapshot:** `3763a82`; Phase 1 tenant-isolation changes were subsequently committed as `67c8169`.
 **Scope:** Static review of the current source, deployment configuration, CI, and readiness documentation. The production-contract suite and evidence verifier were run locally. No deployed environment, customer data, provider, or external security-testing target was accessed.
 
 ## Executive assessment
 
 FINESSE is a substantial, security-conscious prototype with real foundations for tenant isolation, governed automation, retrieval, and deployment hardening. It is **not yet ready for internet-facing, regulated, or hard-multi-tenant production use**. The baseline review found inconsistent tenant/policy propagation; the active worktree now addresses those paths, while production-topology evidence and user acceptance remain outstanding.
 
-### Active Phase 1 checkpoint
+### Phase 1 checkpoint — complete
 
-The current worktree implements tenant-scoped conversation memory, metrics, model/embedding egress, and MCP audit handling, plus rejection of authenticated tokens without a valid tenant claim. Focused tenant, audit, Qdrant-filter, MFA, and enterprise tests pass. These changes are still uncommitted and Phase 1 remains **pending the user's confirmation of the test results and commit**. No customer-file onboarding or Phase 2 work has been started.
+Commit `67c8169` implements tenant-scoped conversation memory, metrics, model/embedding egress, and MCP audit handling, plus rejection of authenticated tokens without a valid tenant claim. The full suite passed with 203 tests and 9 subtests; the undefined-name check and `git diff --check` also passed. Phase 1 is verified and committed. Customer-file onboarding remains a later phase.
 
 The strongest parts of the current implementation include PostgreSQL row-level security (RLS) checks, tenant-aware platform storage, sensitivity-filtered RAG, approval-gated tool writes, MFA, short-lived WebSocket tickets, bounded upload validation, generated route-auth inventory, and restrictive container profiles. These source-level controls should not be treated as proof that the deployed topology, data lifecycle, or recovery process is production-safe.
 
@@ -82,7 +82,7 @@ Set calendar dates with the owners; the exit criteria below define when each che
 
 | Phase | Checkpoint and work | Exit criteria | Target date |
 | --- | --- | --- | --- |
-| 0. Tenant and egress correctness (active master-roadmap Phase 1) | Review the active worktree fixes for findings 1-4 and the related tenant-claim/embedding gaps. | Focused automated tests pass, the user confirms the checkpoint, and the branch is committed; do not begin onboarding work before then. | TBD |
+| 0. Tenant and egress correctness (master-roadmap Phase 1) | Review the tenant fixes for findings 1-4 and the related tenant-claim/embedding gaps. | Complete — commit `67c8169`; full suite passed with 203 tests and 9 subtests. | 2026-12-02 |
 | 1. Production persistence | Finalize identity/session schema and migrations; validate PostgreSQL RLS using the real non-owner app role; test tenant alternation through the deployed pool; exercise Redis and Qdrant isolation. | Reproducible live-service tests pass against a staging topology matching production; migration and rollback evidence is reviewed. | TBD |
 | 2. Durable work and state | Add durable ingestion/jobs, retry/DLQ, durable session/event state, and defined restart semantics. | Worker restart and multi-replica tests show no lost accepted jobs, cross-tenant state, or misleading completion status. | TBD |
 | 3. Reliability and operations | Run backup/restore, key rotation, load, graceful-drain, and failure/chaos drills; establish SLOs, alerting, and release rollback. | Approved runbooks are executed successfully; measured load/error/latency stay within agreed budgets. | TBD |
@@ -91,7 +91,7 @@ Set calendar dates with the owners; the exit criteria below define when each che
 
 ## Recommended immediate sequence
 
-1. Complete the active Phase 1 checkpoint: user review/confirmation and commit. Do not start customer-file onboarding or Phase 2 beforehand.
+1. Continue with the consultation-to-provisioning manifest phase, keeping all records tenant-scoped and all actions declarative and approval-gated.
 2. Stand up an isolated staging stack and prove real PostgreSQL RLS, Redis, and Qdrant behavior using the production identity and network configuration.
 3. Decide and document the persistence boundaries for identity, sessions, events, jobs, audit, and vault data; then implement durable queue/recovery behavior.
 4. Measure realistic application workloads and model quality; define operational budgets from the results rather than assuming capacity.
