@@ -41,6 +41,9 @@ jobs:
       - name: Build operator workspace
         working-directory: frontend
         run: npm ci && npm run build
+      - name: Test operator dashboard components and API flows
+        working-directory: frontend
+        run: npm run test
       - name: Audit frontend dependencies
         working-directory: frontend
         run: npm audit --audit-level=moderate
@@ -59,9 +62,10 @@ jobs:
       - name: Ruff lint
         run: >-
           ruff check --select E4,E7,E9,F --ignore E741
-          engine/db/migrations.py engine/db/storage.py engine/db/tenant_secrets.py
+          engine/db/migrations.py engine/db/storage.py engine/db/tables.py engine/db/tenant_secrets.py
           engine/auth/security.py engine/config.py engine/hub_api.py
-          engine/orchestra/events.py engine/orchestra/jobs.py
+          engine/orchestra/events.py engine/orchestra/jobs.py engine/orchestra/worker.py
+          engine/orchestra/automation_worker.py
           engine/orchestra/langgraph_conjunction.py engine/rag/store.py
           engine/rag/retriever.py engine/rag/doc_lifecycle.py engine/rag/citations.py engine/rag/reranker.py
           engine/rag/upload_validator.py engine/connectors/delta_sync.py
@@ -71,18 +75,25 @@ jobs:
           engine/llm/semantic_cache.py engine/llm/budget_guard.py engine/orchestra/compactor.py
           engine/llm/concurrency_guard.py engine/observability/logging.py engine/observability/metrics.py
           engine/approvals/channels/slack.py engine/approvals/channels/email.py
-          engine/mcp/manifest_guard.py engine/webhooks/dispatcher.py
+          engine/mcp/manifest_guard.py engine/webhooks/dispatcher.py engine/webhooks/failure_alerts.py
+          engine/webhooks/router.py engine/connectors/sync_worker.py
           engine/exports/deliverables.py engine/portals/service.py engine/billing/stripe_meters.py
           engine/voice/pipeline_policy.py
-          engine/sales/router_v1.py engine/sales/models.py
-          engine/portable/signatures.py engine/portable/license_gate.py scripts/export_openapi.py
-          scripts/migrate_users_json_to_postgres.py scripts/portable_safe_stop.py scripts/verify_portable_bundle.py scripts/verify_production_gates.py
+          engine/sales/router_v1.py engine/sales/models.py engine/security/staff_oidc.py
+          engine/portable/signatures.py engine/portable/license_gate.py engine/portable/backup.py
+          engine/portable/preflight.py engine/portable/updater.py scripts/export_openapi.py
+          scripts/apply_portable_update.py scripts/migrate_users_json_to_postgres.py
+          scripts/portable_backup.py scripts/portable_preflight.py scripts/portable_safe_stop.py
+          scripts/provision_portable.py scripts/verify_portable_bundle.py scripts/verify_production_gates.py
+          engine/provisioning/manifest.py engine/provisioning/models.py
           finesse_e2e_production_tests.py tests/test_hash_chained_audit.py
-          tests/test_portable_signatures.py tests/test_portable_safe_stop.py
+          tests/test_portable_signatures.py tests/test_portable_updater.py tests/test_portable_backup.py
+          tests/test_portable_preflight.py tests/test_portable_safe_stop.py tests/test_portable_deployment.py
+          tests/test_automation_pack_manifest.py tests/test_automation_workers.py
           tests/test_rag_retriever.py tests/test_rag_doc_lifecycle.py
           tests/test_rag_citations.py tests/test_qdrant_security_filters.py
           tests/test_enterprise_connectors.py
-          tests/test_route_auth_matrix.py
+          tests/test_route_auth_matrix.py tests/test_failure_alerts.py
           tests/test_llmops_p08.py tests/evals/
           tests/test_observability_p09.py
           tests/test_workflow_security_p10.py

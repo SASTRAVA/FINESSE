@@ -5,45 +5,11 @@ import json
 import sqlite3
 import threading
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Iterator
 
 from ..config import cfg
-
-TABLES = (
-    "tenants", "users", "services", "icps", "campaigns", "companies", "contacts",
-    "leads", "lead_campaigns", "email_messages", "email_events", "calls",
-    "consent_records", "suppression_entries", "activities", "meetings", "jobs",
-    "audit_logs", "gatekeeper_approvals", "scan_tasks", "scan_findings",
-    "scan_evidence", "catalog_repositories",
-    "tenant_secrets",
-    "ws_tickets",
-    "user_mfa_factors",
-    "auth_challenges",
-    "tenant_identity_settings",
-    "jwks_signing_keys",
-    "revoked_sessions",
-    "auth_sessions",
-    "scim_tokens",
-    "scim_token_index",
-    "tenant_encryption_keys",
-    "knowledge_documents",
-    "knowledge_document_versions",
-    "connector_sync_states",
-    "prompt_templates",
-    "tenant_llm_budgets",
-    "llm_usage_ledger",
-    "approval_channel_configs",
-    "mcp_server_registrations",
-    "outbound_webhooks",
-    "webhook_deliveries",
-    "client_portals",
-    "portal_shared_deliverables",
-    "billing_meter_events",
-    "breach_incidents",
-    "dsar_erasure_requests",
-    "feature_kill_switches",
-)
+from .tables import TABLES
 
 
 class PlatformStorage:
@@ -207,6 +173,25 @@ class PlatformStorage:
             rows = connection.execute(self._sql(
                 f'SELECT record_id, data_json FROM "{table}" WHERE tenant_id=? '
                 "ORDER BY updated_at DESC LIMIT ?"), (tenant_id, limit)).fetchall()
+        return [(row["record_id"], self._decode(row["data_json"])) for row in rows]
+
+    def list_items_page(self, table: str, tenant_id: str, *,
+                        after_record_id: str = "", record_prefix: str | None = None,
+                        limit: int = 500
+                        ) -> list[tuple[str, dict]]:
+        """Page tenant-owned records by stable ID for complete lifecycle operations."""
+        self._validate(table, tenant_id)
+        if limit < 1 or limit > 1000:
+            raise ValueError("limit must be between 1 and 1000")
+        with self.transaction(tenant_id) as connection:
+            query = (f'SELECT record_id, data_json FROM "{table}" '
+                     "WHERE tenant_id=? AND record_id>?")
+            parameters: tuple = (tenant_id, after_record_id)
+            if record_prefix is not None:
+                query += " AND record_id LIKE ?"
+                parameters += (record_prefix + "%",)
+            query += " ORDER BY record_id LIMIT ?"
+            rows = connection.execute(self._sql(query), parameters + (limit,)).fetchall()
         return [(row["record_id"], self._decode(row["data_json"])) for row in rows]
 
     def delete(self, table: str, tenant_id: str, record_id: str) -> bool:

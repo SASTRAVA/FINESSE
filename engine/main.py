@@ -18,57 +18,86 @@ Routes
   WS   /ws                     -> live event stream for the dashboard
 """
 from __future__ import annotations
+
 import asyncio
-import uuid
+import hmac
 import ipaddress
+import logging
+import math
 import re
 import time
-import logging
-import hmac
+import uuid
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import (FastAPI, Depends, HTTPException, UploadFile, File, Form, Request, WebSocket,
-                     WebSocketDisconnect, Response, Header)
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
-from .config import (cfg, validate_runtime_security, vercel_missing_auth_environment,
-                     vercel_missing_environment)
-from .auth import users, make_token, decode_token, role_of, can, ROLES
-from .auth.security import build_login_response, consume_mfa_challenge, mfa_required_for
-from .auth.security import LoginThrottle
-from .rag import store, ingest_text, ingest_file
-from .rag.upload_validator import (MAX_UPLOAD_BYTES, UploadValidationError,
-                                   validate_upload)
-from .rag.doc_lifecycle import document_lifecycle
-from .rag.embeddings import embedder
+from . import crawler
+from .agents import registry
+from .audit.pg_audit import audit_log
+from .auth import ROLES, can, decode_token, make_token, role_of, users
+from .auth.security import (
+    LoginThrottle,
+    build_login_response,
+    consume_mfa_challenge,
+    mfa_required_for,
+)
+from .compliance.services import compliance
+from .config import (
+    cfg,
+    validate_runtime_security,
+    vercel_missing_auth_environment,
+    vercel_missing_environment,
+)
+from .connectors.router import create_router as create_connector_router
+from .connectors.sync_worker import connector_sync_scheduler
+from .crm import STAGES, crm
+from .crm.leadgen import generate_leads
+from .db.storage import storage
+from .exports.deliverables import build_docx, resolve_verified_citations
+from .feature_flags import kill_switches
+from .knowledge.sastrava import SERVICES, catalog_response, infer_service_lines
 from .llm import llm, turbo
 from .llm.provider import DataEgressBlocked
-from .agents import registry
 from .mcp import mcp
-from .orchestra import orchestrator, bus
-from .crm import crm, STAGES
-from .crm.leadgen import generate_leads
-from .knowledge.sastrava import SERVICES, catalog_response, infer_service_lines
-from .sastrava.workflows import (
-    agent_allowed, build_consulting_directive, service_for,
+from .observability.logging import configure_json_logging
+from .observability.metrics import metrics
+from .orchestra import bus, orchestrator
+from .rag import ingest_file, ingest_text, store
+from .rag.doc_lifecycle import document_lifecycle
+from .rag.embeddings import embedder
+from .rag.upload_validator import (
+    MAX_UPLOAD_BYTES,
+    UploadValidationError,
+    validate_upload,
 )
-from . import crawler
-from .db.storage import storage
-from .security.toolchain import erasure_certificate
-from .security.ws_tickets import consume_ticket, issue_ticket
+from .safety_state import activate_emergency_stop
+from .sastrava.workflows import (
+    agent_allowed,
+    build_consulting_directive,
+    service_for,
+)
 from .security.jwks_manager import JWTKeyError, jwks_manager
 from .security.scim_router import router as _scim_router
-from .audit.pg_audit import audit_log
-from .safety_state import activate_emergency_stop
-from .feature_flags import kill_switches
-from .compliance.services import compliance
-from .exports.deliverables import build_docx, resolve_verified_citations
-from .observability.metrics import metrics
-from .observability.logging import configure_json_logging
+from .security.toolchain import erasure_certificate
+from .security.ws_tickets import consume_ticket, issue_ticket
+from .webhooks.failure_alerts import failure_alert_scheduler
 
 app = FastAPI(title="SASTRAVA FINESSE", version="0.1.0")
 if cfg.JSON_LOGGING:
@@ -171,8 +200,10 @@ def current_user(creds: HTTPAuthorizationCredentials = Depends(_bearer)) -> dict
     payload = decode_token(creds.credentials)
     if not payload:
         raise HTTPException(401, "invalid or expired token")
+    if not isinstance(payload.get("tenant_id"), str) or not payload["tenant_id"].strip():
+        raise HTTPException(401, "tenant_id claim is required")
     try:
-        if mfa_required_for(payload.get("tenant_id", "default"), payload.get("tier", 1)) \
+        if mfa_required_for(payload["tenant_id"], payload.get("tier", 1)) \
                 and "mfa" not in payload.get("amr", []):
             raise HTTPException(403, "MFA_REQUIRED")
     except RuntimeError as exc:
@@ -368,12 +399,19 @@ async def _startup():
     global _ready, _draining
     _ready = False
     _draining = False
+    portable_license = None
     if cfg.DEPLOYMENT_MODE == "portable_ssd":
-        from .portable.license_gate import validate_portable_license
-        validate_portable_license(
-            required=cfg.PORTABLE_LICENSE_REQUIRED,
+        from .portable.license_gate import (
+            parse_public_keyring,
+            validate_portable_license,
+        )
+        if not cfg.PORTABLE_LICENSE_REQUIRED:
+            raise RuntimeError("portable license enforcement cannot be disabled")
+        portable_license = validate_portable_license(
+            required=True,
             license_file=cfg.PORTABLE_LICENSE_FILE,
             public_key=cfg.PORTABLE_LICENSE_PUBLIC_KEY,
+            keyring=parse_public_keyring(cfg.PORTABLE_LICENSE_KEYRING),
             tenant_id=cfg.PORTABLE_TENANT_ID)
     if cfg.IS_VERCEL and vercel_missing_environment():
         _logger.error(
@@ -383,12 +421,16 @@ async def _startup():
         return
     validate_runtime_security()
     await store.init()
-    _ready = True
+    if portable_license is not None:
+        from .portable.license_gate import validate_license_pack_pin
+        from .provisioning.manifest import AutomationPackRegistry
+        validate_license_pack_pin(portable_license, AutomationPackRegistry(storage))
     if cfg.IS_VERCEL:
         try:
             await _seed_vercel_catalog()
         except Exception:
             _logger.exception("Vercel public catalog seeding failed")
+        _ready = True
         await bus.emit("system", "core", "FINESSE online",
                        backend=llm.backend_name(), store=store.backend_name(),
                        embed=embedder.backend, bg_tasks=0)
@@ -412,8 +454,17 @@ async def _startup():
     except Exception as e:  # noqa: BLE001
         print(f"[startup] manifest skipped: {e}")
     n = crawler.start_background()
+    connector_tasks = 0
+    if cfg.DEPLOYMENT_MODE != "portable_ssd":
+        connector_sync_scheduler.start()
+        connector_tasks = 1
+    from .orchestra.automation_worker import automation_scheduler
+    automation_scheduler.start()
+    failure_alert_scheduler.start()
     await bus.emit("system", "core", "FINESSE online", backend=llm.backend_name(),
-                   store=store.backend_name(), embed=embedder.backend, bg_tasks=n)
+                   store=store.backend_name(), embed=embedder.backend,
+                   bg_tasks=n + connector_tasks + 1)
+    _ready = True
 
 
 async def _seed_vercel_catalog() -> None:
@@ -444,6 +495,10 @@ async def _shutdown():
     _ready = False
     _draining = True
     if not cfg.IS_VERCEL:
+        await connector_sync_scheduler.stop()
+        from .orchestra.automation_worker import automation_scheduler
+        await automation_scheduler.stop()
+        await failure_alert_scheduler.stop()
         crawler.stop_background()
 
 
@@ -757,12 +812,14 @@ def _is_work(text: str) -> bool:
 
 # per-user rolling conversation memory so JARVIS holds a real dialogue
 from collections import deque  # noqa: E402
-_CONVO: dict[tuple[str, str, str], deque] = {}
+
+_CONVO: dict[tuple[str, str, str, str], deque] = {}
 
 
 def _convo(user: dict) -> deque:
     from .auth.rbac import role_of
-    key = (user["sub"], user["role"], role_of(user["role"]).lane)
+    key = (user.get("tenant_id", "default"), user["sub"], user["role"],
+           role_of(user["role"]).lane)
     return _CONVO.setdefault(key, deque(maxlen=10))
 
 
@@ -847,7 +904,7 @@ async def security_audit_now(user: dict = Depends(require_security)):
     if user.get("tenant_id", "default") != "default":
         raise HTTPException(403, "platform-wide security auditing is restricted to the default tenant")
     from .security_watch import run_audit
-    summary = await run_audit(actor=user["sub"])
+    summary = await run_audit(actor=user["sub"], tenant_id=user.get("tenant_id", "default"))
     return {"ran": True, "score": summary["score"], "report": summary["report"],
             "anomalies": summary["anomalies"], "evidence": summary["evidence"],
             "output": summary["output"]}
@@ -1047,6 +1104,7 @@ async def graph_route(user: dict = Depends(require("read:all")), max_notes: int 
     if user.get("tenant_id", "default") != "default":
         raise HTTPException(403, "global vault graph is not enabled for tenant-scoped accounts")
     import time as _t
+
     import anyio
     from fastapi import Response
     now = _t.time()
@@ -1092,7 +1150,9 @@ async def tool_call_route(body: ToolCallIn, user: dict = Depends(current_user)):
     approval_token = ""
     if may_approve and can(user["role"], "read:all"):
         from .auth.security import make_gatekeeper_approval
-        approval_token = make_gatekeeper_approval(user["sub"], body.name, body.args)
+        approval_token = make_gatekeeper_approval(
+            user["sub"], body.name, body.args,
+            tenant_id=user.get("tenant_id", "default"))
     res = await mcp.dispatch(body.name, body.args, lane=lane, actor=user["sub"],
                              approve_writes=may_approve, approval_token=approval_token,
                              user_id=user["sub"], user_role=user["role"],
@@ -1232,8 +1292,9 @@ def _lead_pub(l):
 async def reweave_route(user: dict = Depends(require("read:all"))):
     if user.get("tenant_id", "default") != "default":
         raise HTTPException(403, "vault-wide reweaving is restricted to the default tenant")
-    from .obsidian.weave import reweave
     import anyio
+
+    from .obsidian.weave import reweave
     stats = await anyio.to_thread.run_sync(reweave)
     return {"reweave": stats}
 
@@ -1244,7 +1305,7 @@ async def status_route(user: dict = Depends(current_user)):
         "backend": llm.backend_name(),
         "vector_store": store.backend_name(),
         "embeddings": embedder.backend,
-        "brain_vectors": await store.count(),
+        "brain_vectors": await store.count(user.get("tenant_id", "default")),
         "agent_types": len(registry.all()),
         "tools": [t.name for t in mcp.all()],
         "crm": crm.stats(user.get("tenant_id", "default")),
@@ -1383,27 +1444,26 @@ async def command_center():
 
 @app.get("/api/audit")
 async def audit_route(user: dict = Depends(require_tier(3)), limit: int = 100):
-    """Recent audit log — command center only."""
-    if user.get("tenant_id", "default") != "default":
-        raise HTTPException(403, "platform-wide audit logs are restricted to the default tenant")
-    path = cfg.DATA / "audit.jsonl"
-    if not path.exists():
-        return {"audit": []}
-    lines = path.read_text(encoding="utf-8").splitlines()[-limit:]
-    import json as _j
-    return {"audit": [_j.loads(x) for x in reversed(lines) if x.strip()]}
+    """Recent tenant-scoped audit log — command center only."""
+    if limit < 1 or limit > 500:
+        raise HTTPException(422, "limit must be between 1 and 500")
+    from .audit.pg_audit import audit_log
+    records = audit_log.list_recent(user.get("tenant_id", "default"), limit)
+    return {"audit": [{"ts": record["created_at"], "tenant_id": record["tenant_id"],
+                       **record["payload"]} for record in records]}
 
 
 @app.get("/api/command/overview")
 async def command_overview(user: dict = Depends(require_tier(3))):
     """Aggregated command snapshot for CEO/COO."""
+    tenant_id = user.get("tenant_id", "default")
     return {
         "who": {"role": user["role"], "tier": user["tier"]},
         "system": {"backend": llm.backend_name(), "store": store.backend_name(),
-                   "embed": embedder.backend, "brain_vectors": await store.count(),
+                   "embed": embedder.backend, "brain_vectors": await store.count(tenant_id),
                    "agents": len(registry.all()), "tools": len(mcp.all())},
-        "crm": crm.stats(),
-        "users": len(users.all_public(user.get("tenant_id", "default"))),
+        "crm": crm.stats(tenant_id),
+        "users": len(users.all_public(tenant_id)),
         "turboquant": turbo.stats(),
         "crawler": {"enabled": cfg.CRAWLER_ENABLED, "reweave_min": cfg.REWEAVE_INTERVAL_MIN},
     }
@@ -1431,11 +1491,114 @@ async def healthz():
     return JSONResponse({"status": "alive"})
 
 
+def _database_ready() -> bool:
+    try:
+        with storage.transaction("__health_probe__") as connection:
+            connection.execute("SELECT 1").fetchone()
+        return True
+    except Exception:
+        return False
+
+
+def _portable_license_ready() -> bool:
+    if cfg.DEPLOYMENT_MODE != "portable_ssd":
+        return True
+    try:
+        from .portable.license_gate import (
+            parse_public_keyring,
+            validate_license_pack_pin,
+            validate_portable_license,
+        )
+        from .provisioning.manifest import AutomationPackRegistry
+
+        license_data = validate_portable_license(
+            required=True,
+            license_file=cfg.PORTABLE_LICENSE_FILE,
+            public_key=cfg.PORTABLE_LICENSE_PUBLIC_KEY,
+            keyring=parse_public_keyring(cfg.PORTABLE_LICENSE_KEYRING),
+            tenant_id=cfg.PORTABLE_TENANT_ID)
+        validate_license_pack_pin(license_data, AutomationPackRegistry(storage))
+        return True
+    except Exception:
+        return False
+
+
+def _worker_ready(worker) -> bool:
+    status = worker.health_status()
+    return status.get("running") is True and status.get("heartbeat_fresh") is True
+
+
+def _connector_tokens_ready() -> str:
+    if cfg.DEPLOYMENT_MODE == "portable_ssd":
+        return "disabled"
+    from .connectors.sync_worker import SCHEDULER_TENANT
+
+    try:
+        after = ""
+        while True:
+            schedules = storage.list_items_page(
+                "connector_sync_schedules", SCHEDULER_TENANT,
+                after_record_id=after, limit=500)
+            if not schedules:
+                break
+            for record_id, schedule in schedules:
+                after = record_id
+                status = schedule.get("status")
+                if status == "PAUSED_REAUTH":
+                    return "degraded"
+                if status != "ACTIVE":
+                    continue
+                tenant_id = schedule.get("target_tenant_id")
+                connector_id = schedule.get("connector_id")
+                if not isinstance(tenant_id, str) or not isinstance(connector_id, str):
+                    return "degraded"
+                state = storage.get("connector_sync_states", tenant_id, connector_id)
+                expiry = state.get("token_expires_at") if state else None
+                if (not state or state.get("status") != "ACTIVE"
+                        or not state.get("token_envelope")
+                        or isinstance(expiry, bool)
+                        or not isinstance(expiry, (int, float))
+                        or not math.isfinite(expiry)
+                        or expiry <= time.time()):
+                    return "degraded"
+            if len(schedules) < 500:
+                break
+        return "ok"
+    except Exception:
+        return "degraded"
+
+
+@app.get("/ready")
+async def readiness():
+    from .orchestra.automation_worker import automation_scheduler
+
+    checks = {
+        "lifecycle": "draining" if _draining else "ready" if _ready else "starting",
+        "database": "ok" if _database_ready() else "unavailable",
+        "workers": "ok",
+        "license": "ok" if _portable_license_ready() else "invalid",
+        "connectors": _connector_tokens_ready(),
+    }
+    if not cfg.IS_VERCEL:
+        workers = [automation_scheduler, failure_alert_scheduler]
+        if cfg.DEPLOYMENT_MODE != "portable_ssd":
+            workers.append(connector_sync_scheduler)
+        if not all(_worker_ready(worker) for worker in workers):
+            checks["workers"] = "unavailable"
+    ready = (
+        checks["lifecycle"] == "ready"
+        and checks["database"] == "ok"
+        and checks["workers"] == "ok"
+        and checks["license"] == "ok"
+    )
+    return JSONResponse(
+        {"status": "ready" if ready else "not_ready", "checks": checks},
+        status_code=200 if ready else 503)
+
+
 @app.get("/readyz")
 async def readyz():
-    if _draining or not _ready:
-        return JSONResponse({"status": "not_ready", "draining": _draining}, status_code=503)
-    return JSONResponse({"status": "ready", "store": store.backend_name()})
+    return await readiness()
 
 
 @app.get("/metrics", dependencies=[Depends(require("read:all"))], include_in_schema=True)
@@ -1561,10 +1724,19 @@ async def export_docx(body: DeliverableExportIn, user: dict = Depends(current_us
 
 # the galaxy's backend, powered entirely by FINESSE agents
 from .hub_api import router as _hub_router  # noqa: E402
+
 app.include_router(_hub_router)
 from .sales.router_v1 import router as _sales_router  # noqa: E402
+
 app.include_router(_sales_router)
 app.include_router(_scim_router)
+app.include_router(create_connector_router(current_user))
+from .advisor.router import create_router as create_advisor_router  # noqa: E402
+
+app.include_router(create_advisor_router(current_user))
+from .webhooks.router import create_router as create_alert_router  # noqa: E402
+
+app.include_router(create_alert_router(current_user))
 
 
 @app.delete("/api/v1/knowledge/documents/{doc_id}")
@@ -1634,4 +1806,5 @@ if (_WORKSPACE_DIST / "index.html").exists():
 
 # Install instrumentation after the application's routes and middleware are registered.
 from .telemetry import configure_telemetry  # noqa: E402
+
 configure_telemetry(app)

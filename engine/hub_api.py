@@ -170,7 +170,8 @@ async def map_idea(stmt: str, user: dict, sensitivity: str = "internal") -> dict
     egress_sensitivity = max((sensitivity, ctx_info["sensitivity"]), key=order.index)
     raw = await llm.jarvis_say(_MAP_SYS, f"Problem: {stmt}\n\nBrain context:\n{ctx}\n\nJSON only.",
                                temperature=0.2, max_tokens=1200,
-                               sensitivity=egress_sensitivity)
+                               sensitivity=egress_sensitivity,
+                               tenant_id=user.get("tenant_id", "default"))
     d = _parse_json(raw)
     if not d.get("steps"):
         print(f"[hub] mapper parse failed; raw head: {raw[:160]!r}")

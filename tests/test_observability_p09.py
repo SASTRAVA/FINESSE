@@ -50,3 +50,33 @@ def test_local_priority_semaphore_caps_concurrency_and_prioritizes_waiters():
         await asyncio.gather(*tasks)
         assert order == ["holder", "interactive", "background"]
     asyncio.run(run())
+
+
+def test_readiness_uses_generic_component_states_and_connector_degradation_is_nonblocking(
+        monkeypatch):
+    from engine import main
+
+    monkeypatch.setattr(main, "_ready", True)
+    monkeypatch.setattr(main, "_draining", False)
+    monkeypatch.setattr(main, "_database_ready", lambda: True)
+    monkeypatch.setattr(main, "_portable_license_ready", lambda: True)
+    monkeypatch.setattr(main, "_connector_tokens_ready", lambda: "degraded")
+    monkeypatch.setattr(main, "_worker_ready", lambda _worker: True)
+    response = asyncio.run(main.readiness())
+    payload = json.loads(response.body)
+    assert response.status_code == 200
+    assert payload == {
+        "status": "ready",
+        "checks": {
+            "lifecycle": "ready",
+            "database": "ok",
+            "workers": "ok",
+            "license": "ok",
+            "connectors": "degraded",
+        },
+    }
+
+    monkeypatch.setattr(main, "_database_ready", lambda: False)
+    response = asyncio.run(main.readiness())
+    assert response.status_code == 503
+    assert json.loads(response.body)["checks"]["database"] == "unavailable"

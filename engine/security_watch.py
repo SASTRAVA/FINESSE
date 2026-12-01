@@ -100,12 +100,16 @@ def _write_report(output: str, score: int | None, evidence: str, actor: str) -> 
     return rel
 
 
-async def run_audit(*, actor: str = "security_watch") -> dict:
+async def run_audit(*, actor: str = "security_watch",
+                    tenant_id: str = "default") -> dict:
     """Run one full audit: evidence -> agent -> report. Returns a summary dict."""
     from .agents.registry import registry
+    if tenant_id != "default":
+        raise PermissionError("platform-wide security audits are restricted to the default tenant")
 
     # 1. deterministic evidence straight from the tool
-    ev = await mcp.dispatch("platform_audit", {}, lane="security", actor=actor)
+    ev = await mcp.dispatch(
+        "platform_audit", {}, lane="security", actor=actor, tenant_id=tenant_id)
     data = ev.data if ev.ok else {}
     evidence = _evidence_summary(data)
 
@@ -115,7 +119,7 @@ async def run_audit(*, actor: str = "security_watch") -> dict:
     steps = 0
     try:
         agent = registry.spawn("security_audit", trace="secwatch")
-        result = await agent.run(_AUDIT_DIRECTIVE)
+        result = await agent.run(_AUDIT_DIRECTIVE, tenant_id=tenant_id)
         analysis, steps = result.output, result.steps
         score = _extract_score(analysis)
     except Exception as e:  # noqa: BLE001
@@ -163,7 +167,7 @@ async def security_loop():
     await _baseline_harvest()
     while True:
         try:
-            await run_audit(actor="security_watch")
+            await run_audit(actor="security_watch", tenant_id="default")
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001

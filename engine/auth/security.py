@@ -255,6 +255,9 @@ def decode_token(token: str) -> Optional[dict]:
         else:
             return None
         tenant_id, jti = payload.get("tenant_id"), payload.get("jti")
+        if not isinstance(tenant_id, str) or not re.fullmatch(
+                r"[a-z0-9][a-z0-9_-]{0,127}", tenant_id):
+            return None
         if tenant_id and jti:
             revoked = storage.get("revoked_sessions", tenant_id, jti)
             if revoked and revoked.get("status") == "REVOKED":
@@ -305,7 +308,7 @@ def verify_gatekeeper_approval(token: str, email: str, tool: str, args: dict, *,
         json.dumps(args, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     if not (payload.get("purpose") == "gatekeeper_approval"
             and payload.get("sub") == email and payload.get("tool") == tool
-            and payload.get("tenant_id", "default") == tenant_id
+            and payload.get("tenant_id") == tenant_id
             and payload.get("args_sha256") == expected):
         return False
     nonce = payload.get("nonce")

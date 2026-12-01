@@ -9,6 +9,7 @@ Every call flows through TurboQuant (concurrency + cache). Retries handle
 free-tier 429s with backoff.
 """
 from __future__ import annotations
+
 import asyncio
 import hashlib
 import logging
@@ -16,12 +17,17 @@ import re
 from typing import Optional
 
 from fastapi import HTTPException
-from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
+from tenacity import (
+    retry,
+    retry_if_exception_type,
+    stop_after_attempt,
+    wait_exponential,
+)
 
 from ..config import cfg
-from .resilient_router import CircuitBreakers, CircuitOpen
 from .budget_guard import BudgetExceeded, BudgetGuard
 from .concurrency_guard import PrioritySemaphore
+from .resilient_router import CircuitBreakers, CircuitOpen
 from .semantic_cache import CacheScope, SemanticCache
 from .turboquant import turbo
 
@@ -35,7 +41,7 @@ budget_guard = BudgetGuard(redis_client=_budget_redis)
 semantic_cache = SemanticCache()
 
 try:
-    from openai import AsyncOpenAI, RateLimitError, APIError
+    from openai import APIError, AsyncOpenAI, RateLimitError
     _OPENAI = True
 except Exception:  # noqa: BLE001
     _OPENAI = False
@@ -149,14 +155,19 @@ class LLM:
         return None, cfg.MODELS.get(role, cfg.MODELS["fast"])
 
     def _select_backend(self, role: str, lane: str | None, sensitivity: str,
-                        tenant_id: str = "default"):
+                        tenant_id: str | None = None):
+        if not isinstance(tenant_id, str) or not tenant_id.strip():
+            raise DataEgressBlocked("tenant_id is required for LLM backend selection")
         order = ("public", "internal", "confidential", "restricted")
         if sensitivity not in order:
             raise ValueError(f"unsupported sensitivity: {sensitivity}")
         from ..feature_flags import kill_switches
-        if not kill_switches.enabled("cloud_llm_egress_enabled", tenant_id):
+        if not kill_switches.enabled("cloud_llm_egress_enabled", tenant_id, default=False):
             if self._local is None:
-                raise DataEgressBlocked("cloud LLM egress is disabled and no local backend is configured")
+                if any((self._nim, self._jarvis, self._groq, *self._lane_clients.values())):
+                    raise DataEgressBlocked(
+                        "cloud LLM egress is disabled and no local backend is configured")
+                return None, cfg.MODELS.get(role, cfg.MODELS["fast"]), turbo._sem
             return (self._local, cfg.LOCAL_LLM_MODEL or cfg.MODELS.get(role, "local"),
                     turbo._sem)
         if (sensitivity in ("confidential", "restricted")
@@ -236,9 +247,18 @@ class LLM:
     async def chat(self, system: str, user: str, role: str = "fast",
                    temperature: float = 0.3, max_tokens: int = 1200,
                    sensitivity: str = "internal", lane: str | None = None,
-                   tenant_id: str = "default", prompt_version: str = "builtin",
-                   acl_scope_hash: str = "", user_id: str = "anonymous") -> str:
+                   tenant_id: str | None = None, prompt_version: str = "builtin",
+                   acl_scope_hash: str = "", user_id: str = "anonymous",
+                   backend_preference: str | None = None) -> str:
+        if backend_preference not in {None, "local", "cloud"}:
+            raise ValueError("backend_preference must be local or cloud")
+        if backend_preference == "local" and self._local is None:
+            raise DataEgressBlocked(
+                "local inference is required by the tenant profile but is unavailable")
         client, model, _ = self._select_backend(role, lane, sensitivity, tenant_id)
+        if backend_preference == "local":
+            client = self._local
+            model = cfg.LOCAL_LLM_MODEL or cfg.MODELS.get(role, "local")
         system, user = self._scrub(system), self._scrub(user)
         prompt = f"SYS::{system}\nUSR::{user}"
         cache_scope = CacheScope(
@@ -337,7 +357,7 @@ class LLM:
                               tool_schemas: list[dict], dispatch,
                               temperature: float = 0.3, max_tokens: int = 1600,
                               max_rounds: int = 2, lane: str | None = None,
-                              sensitivity: str = "internal", tenant_id: str = "default",
+                              sensitivity: str = "internal", tenant_id: str | None = None,
                               user_id: str = "anonymous", prompt_version: str = "builtin") -> str:
         """
         Tool-calling loop (OpenAI/NIM function-calling). `dispatch(name, args)` must
@@ -391,7 +411,7 @@ class LLM:
                            tool_schemas: list[dict], dispatch, on_step,
                            temperature: float = 0.3, max_tokens: int = 1600,
                            max_steps: int = 8, lane: str | None = None,
-                           sensitivity: str = "internal", tenant_id: str = "default",
+                           sensitivity: str = "internal", tenant_id: str | None = None,
                            user_id: str = "anonymous", prompt_version: str = "builtin",
                            acl_scope_hash: str = "") -> tuple[str, int]:
         """
@@ -451,9 +471,10 @@ class LLM:
 
     async def reflect(self, system: str, task: str, draft: str, *, role: str,
                       max_tokens: int = 1800, lane: str | None = None,
-                      sensitivity: str = "internal") -> str:
+                      sensitivity: str = "internal",
+                      tenant_id: str | None = None) -> str:
         """One self-critique + improve pass (the Claude-style reflection step)."""
-        client, model, sem = self._select_backend(role, lane, sensitivity)
+        client, model, sem = self._select_backend(role, lane, sensitivity, tenant_id)
         if client is None:
             return draft
         system, task, draft = self._scrub(system), self._scrub(task), self._scrub(draft)
@@ -469,26 +490,30 @@ class LLM:
         return resp.choices[0].message.content or draft
 
     async def jarvis_say(self, system: str, user: str, *, temperature: float = 0.6,
-                         max_tokens: int = 180, sensitivity: str = "internal") -> str:
+                         max_tokens: int = 180, sensitivity: str = "internal",
+                         tenant_id: str | None = None) -> str:
         """JARVIS's spoken reply. Picks the FASTEST available brain (Groq > dedicated NIM
         key > shared fast lane) and hard-caps the wait so the voice UI NEVER hangs — on a
         slow/failed call it returns a graceful in-character line instead of blocking."""
-        if sensitivity in ("confidential", "restricted") and not cfg.ALLOW_CONFIDENTIAL_EXTERNAL_EGRESS:
-            client, model, _ = self._select_backend(cfg.JARVIS_MODEL_ROLE, None, sensitivity)
-            if client is not None and client not in (self._local,):
-                raise DataEgressBlocked(f"{sensitivity} prompt cannot use a remote JARVIS provider")
+        policy_client, policy_model, _ = self._select_backend(
+            cfg.JARVIS_MODEL_ROLE, None, sensitivity, tenant_id)
+        if policy_client is self._local:
+            client = self._local
+            model = cfg.LOCAL_LLM_MODEL or policy_model
+        elif policy_client is None:
+            client = model = None
         elif self._groq is not None:
             client, model = self._groq, cfg.GROQ_MODEL
         elif self._jarvis is not None:
             client, model = self._jarvis, cfg.NIM_MODEL_JARVIS
         else:
-            client = model = None
+            client, model = policy_client, policy_model
 
         async def _call() -> str:
             if client is None:   # no dedicated brain -> shared fast lane
                 return await self.chat(system, user, role=cfg.JARVIS_MODEL_ROLE,
                                        temperature=temperature, max_tokens=max_tokens,
-                                       sensitivity=sensitivity)
+                                       sensitivity=sensitivity, tenant_id=tenant_id)
             async with self._jarvis_sem:
                 resp = await client.chat.completions.create(
                     model=model, messages=[{"role": "system", "content": self._scrub(system)},

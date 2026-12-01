@@ -1,4 +1,4 @@
-"""Tenant-aware persisted kill switches. Missing flags retain backward-compatible defaults."""
+"""Tenant-aware persisted kill switches. Missing flags fail closed by default."""
 from __future__ import annotations
 
 import time
@@ -11,7 +11,7 @@ class KillSwitches:
     def __init__(self, repository=storage):
         self.repository = repository
 
-    def enabled(self, key: str, tenant_id: str = "default", *, default: bool = True) -> bool:
+    def enabled(self, key: str, tenant_id: str = "default", *, default: bool = False) -> bool:
         for scope in (tenant_id, "__global__"):
             record = self.repository.get("feature_kill_switches", scope, key)
             if record is not None:

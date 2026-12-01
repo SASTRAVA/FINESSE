@@ -1,20 +1,15 @@
 """MCP core: Tool, ToolResult, and the RBAC + audit + human-gate registry."""
 from __future__ import annotations
 import abc
+import hashlib
 import inspect
 import json
-import time
-from dataclasses import dataclass, field
-import hashlib
-from pathlib import Path
+from dataclasses import dataclass
 from typing import Any
 
-from ..config import cfg
 from ..auth.security import verify_gatekeeper_approval
 from ..auth.rbac import max_sensitivity
 from ..prompt_guard import is_untrusted_source, wrap_untrusted_content
-
-_AUDIT = cfg.DATA / "audit.jsonl"
 
 
 @dataclass
@@ -82,28 +77,33 @@ class ToolRegistry:
     async def dispatch(self, name: str, args: dict, *, lane: str, actor: str,
                        approve_writes: bool = False, tainted: bool = False,
                        approval_token: str = "", user_id: str = "",
-                       user_role: str = "", tenant_id: str = "default") -> ToolResult:
+                       user_role: str = "", tenant_id: str,
+                       idempotency_key: str = "") -> ToolResult:
+        if not isinstance(tenant_id, str) or not tenant_id.strip():
+            raise ValueError("tenant_id is required for tool dispatch")
         from ..safety_state import emergency_stop_active
         if emergency_stop_active() and name in self._tools and self._tools[name].write:
-            self._audit(name, args, lane, actor, "blocked:emergency_stop")
+            self._audit(name, args, lane, actor, "blocked:emergency_stop", tenant_id)
             return ToolResult(False, error="emergency stop blocks state-changing tools")
         tool = self._tools.get(name)
         if tool is None:
+            self._audit(name, args, lane, actor, "unknown_tool", tenant_id)
             return ToolResult(False, error=f"unknown tool: {name}")
         if not tool.allowed(lane):
-            self._audit(name, args, lane, actor, "denied")
+            self._audit(name, args, lane, actor, "denied", tenant_id)
             return ToolResult(False, error=f"lane '{lane}' may not use '{name}'")
         approved = verify_gatekeeper_approval(
             approval_token, actor, name, args, tenant_id=tenant_id)
         if tainted and tool.write and not approved:
-            self._audit(name, args, lane, actor, "blocked:tainted")
+            self._audit(name, args, lane, actor, "blocked:tainted", tenant_id)
             return ToolResult(False, error="tainted context requires a verified Gatekeeper approval",
                               tainted=True)
         # human-gate: writes never auto-execute unless explicitly approved by a human
         if tool.write and not (approve_writes or approved):
-            self._audit(name, args, lane, actor, "proposed")
+            self._audit(name, args, lane, actor, "proposed", tenant_id)
             return ToolResult(True, needs_human=True,
                               proposed_action={"tool": name, "args": args})
+        self._audit(name, args, lane, actor, "started", tenant_id)
         try:
             kwargs = dict(args)
             if "lane" in inspect.signature(tool.run).parameters:
@@ -114,24 +114,25 @@ class ToolRegistry:
                 kwargs["user_role"] = user_role or lane
             if "tenant_id" in inspect.signature(tool.run).parameters:
                 kwargs["tenant_id"] = tenant_id
+            if "idempotency_key" in inspect.signature(tool.run).parameters:
+                kwargs["idempotency_key"] = idempotency_key
             res = await tool.run(**kwargs)
-            res.tainted = tainted or is_untrusted_source(name)
-            self._audit(name, args, lane, actor, "ok" if res.ok else "error")
-            return res
         except Exception as e:  # noqa: BLE001
-            self._audit(name, args, lane, actor, f"exception:{e}")
+            self._audit(name, args, lane, actor, "exception", tenant_id)
             return ToolResult(False, error=str(e))
+        res.tainted = tainted or is_untrusted_source(name)
+        self._audit(name, args, lane, actor, "ok" if res.ok else "error", tenant_id)
+        return res
 
     @staticmethod
-    def _audit(name, args, lane, actor, outcome):
-        try:
-            _AUDIT.parent.mkdir(parents=True, exist_ok=True)
-            with _AUDIT.open("a", encoding="utf-8") as f:
-                f.write(json.dumps({"ts": time.time(), "tool": name, "lane": lane,
-                                    "actor": actor, "outcome": outcome,
-                                    "args": {k: str(v)[:120] for k, v in args.items()}}) + "\n")
-        except Exception:  # noqa: BLE001
-            pass
+    def _audit(name, args, lane, actor, outcome, tenant_id):
+        from ..audit.pg_audit import audit_log
+        args_hash = hashlib.sha256(json.dumps(
+            args, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
+        audit_log.append(tenant_id, {
+            "event": "mcp.tool_call", "tool": name, "lane": lane, "actor": actor,
+            "outcome": outcome, "arguments_sha256": args_hash,
+        })
 
 
 mcp = ToolRegistry()

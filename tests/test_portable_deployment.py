@@ -20,6 +20,9 @@ class PortableDeploymentTests(unittest.TestCase):
         self.assertIn('SALES_DRY_RUN: "true"', compose)
         self.assertIn('EMAIL_LIVE_ENABLED: "false"', compose)
         self.assertIn('VOICE_LIVE_ENABLED: "false"', compose)
+        self.assertIn("FINESSE_ENV: development", compose)
+        self.assertIn("PORTABLE_LICENSE_REQUIRED: ${PORTABLE_LICENSE_REQUIRED:-true}", compose)
+        self.assertIn("PORTABLE_TENANT_ID: ${PORTABLE_TENANT_ID:?Set PORTABLE_TENANT_ID", compose)
         self.assertNotIn("11434:", compose)
         self.assertNotIn("postgresql://", compose)
 
@@ -35,6 +38,7 @@ class PortableDeploymentTests(unittest.TestCase):
         template = (ROOT / ".env.portable.example").read_text(encoding="utf-8")
         for name in ("JWT_SECRET", "KMS_MASTER_KEY", "CEO_EMAIL", "CEO_PASSWORD"):
             self.assertIn(f"{name}=\n", template)
+        self.assertIn("FINESSE_SSD_ROOT=\n", template)
 
 
 if __name__ == "__main__":

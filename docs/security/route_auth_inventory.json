@@ -66,6 +66,42 @@
     },
     {
       "authenticated": true,
+      "method": "DELETE",
+      "operation_id": "disable_alerts_api_alerts_worker_failures_delete",
+      "path": "/api/alerts/worker-failures",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "GET",
+      "operation_id": "alert_status_api_alerts_worker_failures_get",
+      "path": "/api/alerts/worker-failures",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "PUT",
+      "operation_id": "configure_alerts_api_alerts_worker_failures_put",
+      "path": "/api/alerts/worker-failures",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
       "method": "GET",
       "operation_id": "audit_route_api_audit_get",
       "path": "/api/audit",
@@ -117,6 +153,62 @@
       "method": "GET",
       "operation_id": "command_overview_api_command_overview_get",
       "path": "/api/command/overview",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "GET",
+      "operation_id": "list_connectors_api_connectors_get",
+      "path": "/api/connectors",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": false,
+      "method": "GET",
+      "operation_id": "oauth_callback_api_connectors_oauth_callback_get",
+      "path": "/api/connectors/oauth/callback",
+      "public_reason": "OAuth callback is bound to an expiring, single-use tenant state and PKCE verifier.",
+      "security": []
+    },
+    {
+      "authenticated": true,
+      "method": "POST",
+      "operation_id": "oauth_start_api_connectors_oauth_start_post",
+      "path": "/api/connectors/oauth/start",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "DELETE",
+      "operation_id": "revoke_connector_api_connectors__provider___connector_id__delete",
+      "path": "/api/connectors/{provider}/{connector_id}",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "POST",
+      "operation_id": "sync_connector_api_connectors__provider___connector_id__sync_post",
+      "path": "/api/connectors/{provider}/{connector_id}/sync",
       "public_reason": null,
       "security": [
         {
@@ -687,6 +779,90 @@
     {
       "authenticated": true,
       "method": "GET",
+      "operation_id": "pending_automation_approvals_api_v1_automations_runs_pending_approval_get",
+      "path": "/api/v1/automations/runs/pending-approval",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "GET",
+      "operation_id": "list_sastrava_reviewer_grants_api_v1_automations_sastrava_reviewer_grants_get",
+      "path": "/api/v1/automations/sastrava-reviewer-grants",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "POST",
+      "operation_id": "grant_sastrava_reviewer_api_v1_automations_sastrava_reviewer_grants_post",
+      "path": "/api/v1/automations/sastrava-reviewer-grants",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "DELETE",
+      "operation_id": "revoke_sastrava_reviewer_api_v1_automations_sastrava_reviewer_grants__staff_id__delete",
+      "path": "/api/v1/automations/sastrava-reviewer-grants/{staff_id}",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "POST",
+      "operation_id": "approve_automation_job_as_staff_api_v1_automations_staff__tenant_id__jobs__job_id__approve_post",
+      "path": "/api/v1/automations/staff/{tenant_id}/jobs/{job_id}/approve",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "POST",
+      "operation_id": "reject_automation_job_as_staff_api_v1_automations_staff__tenant_id__jobs__job_id__reject_post",
+      "path": "/api/v1/automations/staff/{tenant_id}/jobs/{job_id}/reject",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "POST",
+      "operation_id": "run_manual_automation_api_v1_automations__pack_id___automation_id__run_post",
+      "path": "/api/v1/automations/{pack_id}/{automation_id}/run",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "GET",
       "operation_id": "calendar_meetings_api_v1_calendar_meetings_get",
       "path": "/api/v1/calendar/meetings",
       "public_reason": null,
@@ -1063,6 +1239,78 @@
     {
       "authenticated": true,
       "method": "GET",
+      "operation_id": "list_kpis_api_v1_intelligence_kpis_get",
+      "path": "/api/v1/intelligence/kpis",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "PUT",
+      "operation_id": "upsert_kpi_api_v1_intelligence_kpis__kpi_id__put",
+      "path": "/api/v1/intelligence/kpis/{kpi_id}",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "GET",
+      "operation_id": "list_recommendations_api_v1_intelligence_recommendations_get",
+      "path": "/api/v1/intelligence/recommendations",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "POST",
+      "operation_id": "generate_recommendations_api_v1_intelligence_recommendations_post",
+      "path": "/api/v1/intelligence/recommendations",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "GET",
+      "operation_id": "list_outcomes_api_v1_intelligence_recommendations__recommendation_id__outcomes_get",
+      "path": "/api/v1/intelligence/recommendations/{recommendation_id}/outcomes",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "POST",
+      "operation_id": "record_outcome_api_v1_intelligence_recommendations__recommendation_id__outcomes_post",
+      "path": "/api/v1/intelligence/recommendations/{recommendation_id}/outcomes",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "GET",
       "operation_id": "list_dead_letter_jobs_api_v1_jobs_dlq_get",
       "path": "/api/v1/jobs/dlq",
       "public_reason": null,
@@ -1087,8 +1335,32 @@
     {
       "authenticated": true,
       "method": "POST",
+      "operation_id": "approve_automation_job_api_v1_jobs__job_id__approve_post",
+      "path": "/api/v1/jobs/{job_id}/approve",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "POST",
       "operation_id": "cancel_job_api_v1_jobs__job_id__cancel_post",
       "path": "/api/v1/jobs/{job_id}/cancel",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "POST",
+      "operation_id": "reject_automation_job_api_v1_jobs__job_id__reject_post",
+      "path": "/api/v1/jobs/{job_id}/reject",
       "public_reason": null,
       "security": [
         {
@@ -1271,6 +1543,18 @@
       "path": "/api/v1/platform/runtime",
       "public_reason": "Public deployment readiness booleans and counts only.",
       "security": []
+    },
+    {
+      "authenticated": true,
+      "method": "GET",
+      "operation_id": "portable_status_api_v1_portable_status_get",
+      "path": "/api/v1/portable/status",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
     },
     {
       "authenticated": true,
@@ -1723,9 +2007,17 @@
     {
       "authenticated": false,
       "method": "GET",
+      "operation_id": "readiness_ready_get",
+      "path": "/ready",
+      "public_reason": "Readiness probe returns fixed component states without tenant or credential data.",
+      "security": []
+    },
+    {
+      "authenticated": false,
+      "method": "GET",
       "operation_id": "readyz_readyz_get",
       "path": "/readyz",
-      "public_reason": "Readiness probe returns only process readiness and backend name.",
+      "public_reason": "Compatibility readiness probe returns fixed component states only.",
       "security": []
     },
     {

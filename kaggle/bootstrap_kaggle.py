@@ -15,13 +15,16 @@ import argparse
 import json
 import os
 import secrets
+import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import tarfile
 import tempfile
 import time
 import urllib.request
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -57,23 +60,79 @@ def log(message: str) -> None:
     print(f"[finesse-kaggle] {message}", flush=True)
 
 
-def run(command: str | list[str], *, cwd: Path | None = None,
+_SECRET_MARKERS = ("PASSWORD", "SECRET", "TOKEN", "API_KEY")
+_SECRET_FLAGS = {"--password", "--secret", "--token", "--api-key", "--mfa-secret"}
+
+
+def _redacted_command(command: Sequence[str]) -> str:
+    safe: list[str] = []
+    redact_next = False
+    for argument in command:
+        if redact_next:
+            safe.append("[REDACTED]")
+            redact_next = False
+            continue
+        if argument.lower() in _SECRET_FLAGS:
+            safe.append(argument)
+            redact_next = True
+            continue
+        if "=" in argument and any(
+                marker in argument.split("=", 1)[0].upper() for marker in _SECRET_MARKERS):
+            key = argument.split("=", 1)[0]
+            safe.append(f"{key}=[REDACTED]")
+            continue
+        if any(marker in argument.upper() for marker in _SECRET_MARKERS):
+            safe.append("[REDACTED]")
+            continue
+        safe.append(argument)
+    return shlex.join(safe)
+
+
+def run(command: Sequence[str], *, cwd: Path | None = None,
+        env: dict[str, str] | None = None, input_text: str | None = None,
         check: bool = True, capture: bool = False) -> subprocess.CompletedProcess[str]:
     if isinstance(command, str):
-        log(f"$ {command}")
-        process = subprocess.run(command, shell=True, cwd=cwd, text=True,
-                                 capture_output=capture, check=False)
-    else:
-        log("$ " + " ".join(command))
-        process = subprocess.run(command, cwd=cwd, text=True,
-                                 capture_output=capture, check=False)
+        raise TypeError("run expects an argument sequence; shell commands are not supported")
+    args = [str(argument) for argument in command]
+    display = _redacted_command(args)
+    log(f"$ {display}")
+    process = subprocess.run(args, cwd=cwd, env=env, input=input_text, text=True,
+                             capture_output=capture, check=False)
     if check and process.returncode != 0:
-        raise RuntimeError(f"command failed ({process.returncode}): {command}")
+        raise RuntimeError(f"command failed ({process.returncode}): {display}")
     return process
 
 
-def sudo_prefix() -> str:
-    return "" if os.geteuid() == 0 else "sudo "
+def _system_command(command: Sequence[str], *, is_root: bool | None = None) -> list[str]:
+    if is_root is None:
+        is_root = hasattr(os, "geteuid") and os.geteuid() == 0
+    return list(command) if is_root else ["sudo", *command]
+
+
+def _postgres_command(command: Sequence[str], *, is_root: bool | None = None) -> list[str]:
+    if is_root is None:
+        is_root = hasattr(os, "geteuid") and os.geteuid() == 0
+    if is_root:
+        return ["runuser", "-u", "postgres", "--", *command]
+    return ["sudo", "-u", "postgres", *command]
+
+
+def _sql_literal(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _full_stack_services_ready() -> bool:
+    for port in (5432, 6379):
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=1):
+                pass
+        except OSError:
+            return False
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:6333/healthz", timeout=1) as response:
+            return response.status == 200
+    except (OSError, TimeoutError):
+        return False
 
 
 def env_from_file(path: Path) -> dict[str, str]:
@@ -209,41 +268,45 @@ def ensure_system_services() -> dict[str, Any]:
         log("non-Kaggle/Windows host detected; skipping apt services")
         return status
     try:
-        run(f"{sudo_prefix()}apt-get update -qq")
-        run(f"{sudo_prefix()}DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "
-            "postgresql redis-server")
+        run(_system_command(["apt-get", "update", "-qq"]))
+        install_env = dict(os.environ)
+        install_env["DEBIAN_FRONTEND"] = "noninteractive"
+        run(_system_command(["apt-get", "install", "-y", "-qq",
+                             "postgresql", "redis-server"]), env=install_env)
     except RuntimeError as exc:
         log(f"apt service install failed ({exc}); full-stack mode unavailable")
         return status
 
-    for command in (f"{sudo_prefix()}service postgresql start",
-                    f"{sudo_prefix()}pg_ctlcluster 16 main start",
-                    f"{sudo_prefix()}pg_ctlcluster 15 main start"):
-        result = run(command, check=False)
+    for command in (["service", "postgresql", "start"],
+                    ["pg_ctlcluster", "16", "main", "start"],
+                    ["pg_ctlcluster", "15", "main", "start"]):
+        result = run(_system_command(command), check=False)
         if result.returncode == 0:
             break
     password = os.getenv("POSTGRES_PASSWORD") or secrets.token_hex(24)
     os.environ["POSTGRES_PASSWORD"] = password
-    quoted = "'" + password.replace("'", "''") + "'"
 
     def psql_scalar(sql: str) -> str:
-        command = f"{sudo_prefix()}-u postgres psql -v ON_ERROR_STOP=1 -tAc \"{sql}\""
+        command = _postgres_command(
+            ["psql", "-v", "ON_ERROR_STOP=1", "-tAc", sql])
         return run(command, check=False, capture=True).stdout.strip()
 
     if psql_scalar("SELECT 1 FROM pg_roles WHERE rolname='finesse'"):
-        role = run(f"{sudo_prefix()}-u postgres psql -v ON_ERROR_STOP=1 "
-                   f"-c \"ALTER ROLE finesse WITH PASSWORD {quoted}\"", check=False)
+        role_sql = f"ALTER ROLE finesse WITH PASSWORD {_sql_literal(password)};"
     else:
-        role = run(f"{sudo_prefix()}-u postgres psql -v ON_ERROR_STOP=1 "
-                   f"-c \"CREATE ROLE finesse LOGIN PASSWORD {quoted}\"", check=False)
+        role_sql = f"CREATE ROLE finesse LOGIN PASSWORD {_sql_literal(password)};"
+    role = run(_postgres_command(["psql", "-v", "ON_ERROR_STOP=1"]),
+               check=False, capture=True, input_text=role_sql)
     if psql_scalar("SELECT 1 FROM pg_database WHERE datname='finesse'"):
         database = subprocess.CompletedProcess(args="database exists", returncode=0)
     else:
-        database = run(f"{sudo_prefix()}-u postgres createdb -O finesse finesse", check=False)
+        database = run(_postgres_command(
+            ["createdb", "-O", "finesse", "finesse"]), check=False)
     status["postgres"] = role.returncode == 0 and database.returncode == 0
 
-    redis_result = run(f"{sudo_prefix()}redis-server --daemonize yes --save '' --appendonly no",
-                       check=False)
+    redis_result = run(_system_command(
+        ["redis-server", "--daemonize", "yes", "--save", "", "--appendonly", "no"]),
+        check=False)
     status["redis"] = redis_result.returncode == 0
     log(f"system services: postgres={status['postgres']} redis={status['redis']}")
     return status
@@ -270,16 +333,17 @@ def ensure_qdrant() -> bool:
             if response.status == 200:
                 log("Qdrant server is already healthy")
                 return True
-    except Exception:  # noqa: BLE001 - probe, not control flow
-        pass
+    except (OSError, TimeoutError) as exc:
+        log(f"Qdrant health probe did not respond: {exc}")
     storage = QDRANT_DIR / "storage"
     storage.mkdir(exist_ok=True)
     env = dict(os.environ)
     env["QDRANT__STORAGE__STORAGE_PATH"] = str(storage)
     env["QDRANT__SERVICE__HTTP_PORT"] = "6333"
-    process = subprocess.Popen([str(binary)], env=env,
-                               stdout=open(WORK / "qdrant.log", "ab"),
-                               stderr=subprocess.STDOUT)
+    with (WORK / "qdrant.log").open("ab") as qdrant_log:
+        process = subprocess.Popen(
+            [str(binary)], env=env, stdin=subprocess.DEVNULL,
+            stdout=qdrant_log, stderr=subprocess.STDOUT, start_new_session=True)
     (WORK / "qdrant.pid").write_text(str(process.pid), encoding="utf-8")
     for _ in range(40):
         try:
@@ -297,6 +361,9 @@ def secret(name: str, length: int = 32) -> str:
 
 
 def write_env(full_stack: bool) -> Path:
+    if full_stack and not _full_stack_services_ready():
+        log("full-stack services are unavailable; using SQLite + embedded Qdrant")
+        full_stack = False
     values = {
         "FINESSE_ENV": "development",
         "HOST": "127.0.0.1",
@@ -346,9 +413,10 @@ def start_api() -> int:
     env = env_from_file(ENV_FILE)
     os.environ.update(env)
     log_file = LOG_FILE.open("ab")
-    process = subprocess.Popen([sys.executable, "run.py"], cwd=REPO,
-                               env=os.environ.copy(), stdout=log_file,
-                               stderr=subprocess.STDOUT)
+    process = subprocess.Popen(
+        [sys.executable, "run.py"], cwd=REPO, env=os.environ.copy(),
+        stdin=subprocess.DEVNULL, stdout=log_file, stderr=subprocess.STDOUT,
+        start_new_session=True)
     PID_FILE.write_text(str(process.pid), encoding="utf-8")
     log(f"API started with PID {process.pid}; log: {LOG_FILE}")
     for attempt in range(120):
@@ -386,7 +454,10 @@ def verify(skip_services: bool = True) -> None:
     env = env_from_file(ENV_FILE)
     os.environ.update(env)
     command = [sys.executable, "scripts/verify_full_stack.py"]
-    if skip_services:
+    configured_full_stack = all(
+        env.get(name) for name in ("DATABASE_URL", "REDIS_URL", "QDRANT_URL")
+    )
+    if skip_services or not configured_full_stack:
         command.append("--skip-services")
     run(command, cwd=REPO)
 
@@ -416,8 +487,10 @@ def start_tunnel() -> None:
         urllib.request.urlretrieve(url, binary)
         binary.chmod(0o755)
     log_file = (WORK / "cloudflared.log").open("ab")
-    process = subprocess.Popen([str(binary), "tunnel", "--no-autoupdate", "run",
-                                "--token", token], stdout=log_file, stderr=subprocess.STDOUT)
+    process = subprocess.Popen(
+        [str(binary), "tunnel", "--no-autoupdate", "run", "--token", token],
+        stdin=subprocess.DEVNULL, stdout=log_file, stderr=subprocess.STDOUT,
+        start_new_session=True)
     (WORK / "cloudflared.pid").write_text(str(process.pid), encoding="utf-8")
     log(f"Cloudflare tunnel started with PID {process.pid}")
 
@@ -467,12 +540,16 @@ def main() -> int:
         install_python()
         build_frontend()
         if args.full_stack:
-            ensure_system_services()
-            ensure_qdrant()
-        write_env(args.full_stack)
+            services = ensure_system_services()
+            services["qdrant"] = ensure_qdrant()
+            full_stack = all(services.get(name) is True
+                             for name in ("postgres", "redis", "qdrant"))
+        else:
+            full_stack = False
+        write_env(full_stack)
         start_api()
         run_tests()
-        verify(skip_services=not args.full_stack)
+        verify(skip_services=not full_stack)
         feature_smoke(args.require_provider_features)
         start_tunnel()
     return 0

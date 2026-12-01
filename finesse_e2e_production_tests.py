@@ -49,7 +49,7 @@ class ProductionContractSuites(unittest.TestCase):
     def test_suite_02_postgres_rls_schema(self):
         from engine.db.storage import TABLES
         sql = "\n".join(path.read_text() for path in (ROOT / "migrations").glob("*.sql"))
-        self.assertEqual(len(TABLES), 50)
+        self.assertEqual(len(TABLES), 61)
         self.assertIn("ENABLE ROW LEVEL SECURITY", sql)
         self.assertIn("FORCE ROW LEVEL SECURITY", sql)
         for table in TABLES:

@@ -6,6 +6,7 @@ score (lexical), then assembles a compact context block. Lane-scoped requests
 search only that lane plus explicitly shared/global documents.
 """
 from __future__ import annotations
+
 import math
 import re
 from typing import List, Optional
@@ -48,6 +49,21 @@ def _bm25_scores(query: str, documents: list[str]) -> list[float]:
 
 
 class Retriever:
+    def __init__(self, provider_acl_checker=None):
+        self.provider_acl_checker = provider_acl_checker
+
+    async def _provider_acl_allows(self, tenant_id: str, payload: dict,
+                                   principal_ids: set[str]) -> bool:
+        checker = self.provider_acl_checker
+        if checker is None:
+            from ..connectors.delta_sync import verify_provider_acl
+            checker = verify_provider_acl
+        return await checker(
+            tenant_id, str(payload.get("source_type", "")),
+            str(payload.get("connector_id", "")),
+            str(payload.get("external_file_id", "")), principal_ids,
+        )
+
     async def retrieve(self, query: str, *, role: Optional[str] = None,
                        lane: Optional[str] = None, user_id: str = "",
                        tenant_id: str = "default", limit: int = 6) -> List[dict]:
@@ -62,13 +78,16 @@ class Retriever:
         sensitivity_order = ("public", "internal", "confidential", "restricted")
         clearance = sensitivity_order.index(max_sensitivity(principal))
         allowed_sensitivities = list(sensitivity_order[:clearance + 1])
+        principal_ids = {user_id.strip().casefold()} if user_id.strip() else set()
+        if "@" in user_id:
+            principal_ids.add("domain:" + user_id.rsplit("@", 1)[1].casefold())
         raw = []
         for allowed_lane in lanes:
             raw.extend(await store.search(
                 query, limit=limit * 3,
                 flt={"lane": allowed_lane, "tenant_id": tenant_id,
                      "sensitivity_allowed": allowed_sensitivities, "is_active": True,
-                     "acl_principal_ids": [user_id] if user_id else []},
+                     "acl_principal_ids": sorted(principal_ids)},
                 tenant_id=tenant_id))
 
         candidates = []
@@ -80,6 +99,12 @@ class Retriever:
                 continue
             if payload.get("tenant_id", "default") != tenant_id:
                 continue
+            text = payload.get("text", "")
+            identity = (payload.get("title"), payload.get("path"), payload.get("source"),
+                        payload.get("chunk"), payload.get("owner"), text)
+            if identity in seen:
+                continue
+            seen.add(identity)
             if sensitivity_order.index(sensitivity) > clearance:
                 continue
             source = payload.get("source")
@@ -89,12 +114,13 @@ class Retriever:
             owner = payload.get("owner") or payload.get("injected_by")
             if owner_scoped and (not user_id or owner != user_id):
                 continue
-            text = payload.get("text", "")
-            identity = (payload.get("title"), payload.get("path"), payload.get("source"),
-                        payload.get("chunk"), payload.get("owner"), text)
-            if identity in seen:
-                continue
-            seen.add(identity)
+            if source in {"gdrive", "sharepoint"} or payload.get("source_type") in {
+                    "GDRIVE", "SHAREPOINT"}:
+                if (not user_id or not payload.get("connector_id")
+                        or not payload.get("external_file_id")
+                        or not await self._provider_acl_allows(
+                            tenant_id, payload, principal_ids)):
+                    continue
             candidates.append({"dense_score": float(score), "payload": payload,
                                "tainted": bool(payload.get("tainted"))
                                or is_untrusted_source(payload.get("source", ""))})

@@ -71,7 +71,7 @@ async def generate_leads(*, icp: str, location: str, count: int = 5, owner: str 
             f"# Web results\n{web_txt}\n\n# Brain context\n{ctx.to_message()}\n\n"
             f"Return JSON only.")
     raw = await llm.chat(_SYS, user, role="fast", temperature=0.3, max_tokens=1600,
-                         sensitivity=sensitivity)
+                         sensitivity=sensitivity, tenant_id=tenant_id)
     parsed = _parse(raw)
 
     leads_out = []

@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { apiUrl } from "./api/client";
+import {
+  ApprovalsView,
+  ConnectorsView,
+  IntelligenceView,
+  SystemHealthView,
+} from "./dashboard";
 
-type Tab = "command" | "sales" | "memory" | "security" | "calendar";
+type Tab = "command" | "sales" | "memory" | "security" | "calendar"
+  | "approvals" | "intelligence" | "connectors" | "health";
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 type RecordData = Record<string, JsonValue>;
 type JsonObject = { [key: string]: JsonValue };
@@ -26,6 +33,10 @@ const tabs: { id: Tab; title: string }[] = [
   { id: "memory", title: "Memory & tools" },
   { id: "security", title: "Security & catalog" },
   { id: "calendar", title: "Calendar" },
+  { id: "approvals", title: "Approvals queue" },
+  { id: "intelligence", title: "Personal intelligence" },
+  { id: "connectors", title: "Connectors & files" },
+  { id: "health", title: "SSD & system health" },
 ];
 
 export function Workspace() {
@@ -93,6 +104,10 @@ export function Workspace() {
         memory: ["/api/v1/memory/patterns", "/api/tools", "/api/v1/security/tools"],
         security: ["/api/v1/catalog/repositories", "/api/v1/security/tools", "/api/v1/audit-logs"],
         calendar: ["/api/v1/calendar/meetings", "/api/v1/calendar/slots"],
+        approvals: ["/api/v1/automations/runs/pending-approval"],
+        intelligence: ["/api/v1/intelligence/kpis", "/api/v1/intelligence/recommendations"],
+        connectors: ["/api/connectors"],
+        health: ["/readyz", "/api/v1/platform/runtime", "/api/v1/portable/status", "/api/v1/jobs/dlq"],
       };
       const results = await Promise.all(paths[activeTab].map(async (path) => {
         try {
@@ -268,6 +283,14 @@ export function Workspace() {
         {tab === "memory" && <MemoryView data={data} submit={submit} busy={busy} />}
         {tab === "security" && <SecurityView data={data} submit={submit} busy={busy} />}
         {tab === "calendar" && <CalendarView data={data} submit={submit} busy={busy} />}
+        {tab === "approvals" && <ApprovalsView data={data} request={request}
+          refresh={() => void load(tab)} setError={setError} setNotice={setNotice} />}
+        {tab === "intelligence" && <IntelligenceView data={data} request={request}
+          refresh={() => void load(tab)} setError={setError} setNotice={setNotice} />}
+        {tab === "connectors" && <ConnectorsView data={data} request={request}
+          refresh={() => void load(tab)} setError={setError} setNotice={setNotice} />}
+        {tab === "health" && <SystemHealthView data={data} request={request}
+          refresh={() => void load(tab)} setError={setError} setNotice={setNotice} />}
       </section>
     </div>
   </main>;

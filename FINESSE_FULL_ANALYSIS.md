@@ -9,6 +9,9 @@ No repository source files were modified. No security scanners, external provide
 were contacted. Verification commands ran locally with synthetic CI-style environment values and an
 isolated data directory.
 
+> **Superseded:** This analysis covers HEAD `66643a2`, not the current checkout. Use
+> [docs/PROJECT_ANALYSIS.md](docs/PROJECT_ANALYSIS.md) for current findings and checkpoints.
+
 ---
 
 # Part 1 — Executive Summary

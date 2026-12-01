@@ -8,8 +8,11 @@ the test suites and verifies the result.
 ## Hosted pages
 
 - **Kaggle:** [FINESSE full-stack environment](https://www.kaggle.com/code/sastrava/finesse)
-- **Google Colab:** [FINESSE full-stack environment](https://colab.research.google.com/drive/140GacKX2nNmCW0H_2x1YOKyoJkLWBrhS)
+- **Google Colab:** [FINESSE full-stack environment](https://colab.research.google.com/drive/1OpzVdThQHwaRZSJyGg0Xzf0HpKZ58nI-)
 - **Repository source:** [`notebooks/kaggle_finesse_full_environment.ipynb`](../notebooks/kaggle_finesse_full_environment.ipynb)
+
+The tracked notebook is generated from `kaggle/build_notebook.py`. The hosted
+Colab copy is published separately and must be refreshed after source changes.
 
 ## Before you run
 
@@ -27,11 +30,12 @@ to stop immediately if Kaggle did not attach a GPU.
 
 ## Profiles
 
-- `FULL_STACK = True` (default): attempts `apt install postgresql redis-server`
+- `FULL_STACK = True`: attempts `apt install postgresql redis-server`
   and downloads the Qdrant server binary. The API uses `DATABASE_URL`, `REDIS_URL`
-  and `QDRANT_URL`. If apt is unavailable, check the printed JSON status.
-- `FULL_STACK = False`: SQLite + embedded Qdrant. Good for fast code iteration;
-  it is **not** the multi-service production topology.
+  and `QDRANT_URL`. If a required service is unavailable, environment generation
+  falls back to local storage and verification skips the unavailable services.
+- `FULL_STACK = False` (default): SQLite + embedded Qdrant. Good for fast code
+  iteration; it is **not** the multi-service production topology.
 
 Recommended Kaggle Secrets (Add-ons → Secrets): `NVIDIA_API_KEY`, `GROQ_API_KEY`,
 `JWT_SECRET`, `CEO_PASSWORD`, `KMS_MASTER_KEY`, `WEBHOOK_SIGNING_SECRET`,
@@ -43,6 +47,10 @@ The notebook clones `FINESSE_REPO_URL` / `FINESSE_BRANCH` from the configuration
 cell. To use the full-stack fixes in this workspace, push them to a fork and set
 those secrets; otherwise upstream `main` is cloned and Dockerfile/migration fixes
 may be missing.
+
+The bootstrap CLI handles root-safe PostgreSQL commands, avoids logging
+credential-bearing command arguments, and detaches the API, Qdrant, and optional
+tunnel processes from notebook cells.
 
 The feature-smoke cell enrolls a fresh TOTP factor on the first run and stores the
 seed as `FINESSE_MFA_SECRET` in the mode-0600 `.env` file, so reruns against the

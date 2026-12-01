@@ -30,7 +30,7 @@ async def crawl_loop():
         try:
             for q in cfg.CRAWLER_QUERIES:
                 res = await mcp.dispatch("web_search", {"query": q, "max_results": 6},
-                                         lane="general", actor="crawler")
+                                         lane="general", actor="crawler", tenant_id="default")
                 if res.ok and res.data:
                     safe_results = []
                     for result in res.data:
@@ -51,7 +51,7 @@ async def crawl_loop():
             if cfg.CRAWLER_LEADGEN and cfg.CRAWLER_LOCATION:
                 from .crm.leadgen import generate_leads
                 await generate_leads(icp=cfg.CRAWLER_ICP, location=cfg.CRAWLER_LOCATION,
-                                     count=5, owner="crawler")
+                                     count=5, owner="crawler", tenant_id="default")
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001

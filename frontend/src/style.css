@@ -12,12 +12,12 @@
 
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 320px; min-height: 100vh; }
-button, input, textarea { font: inherit; }
+button, input, textarea, select { font: inherit; }
 button, .nav-link { min-height: 42px; }
 button { color: #081622; background: var(--accent); border: 1px solid transparent; border-radius: 9px; padding: 9px 14px; font-weight: 650; cursor: pointer; }
 button:disabled { cursor: wait; opacity: .65; }
 button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px solid #f7d56a; outline-offset: 3px; }
-input, textarea { width: 100%; color: inherit; background: #09111d; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+input, textarea, select { width: 100%; color: inherit; background: #09111d; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
 textarea { min-height: 100px; resize: vertical; }
 a { color: var(--accent); }
 h1, h2, p { margin-top: 0; }
@@ -43,6 +43,16 @@ h2 { font-size: 1rem; margin-bottom: 8px; }
 .page-heading { display: flex; align-items: end; justify-content: space-between; margin-bottom: 18px; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 18px; margin-bottom: 14px; }
 .card pre { overflow: auto; max-height: 290px; white-space: pre-wrap; overflow-wrap: anywhere; color: #bfd1e6; font: .82rem/1.5 ui-monospace, monospace; }
+.card-heading { display: flex; align-items: start; justify-content: space-between; gap: 16px; }
+.card-heading p { margin-bottom: 8px; }
+.preview-steps, .data-list { padding-left: 22px; }
+.preview-steps li, .data-list li { margin: 8px 0; }
+.action-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.recommendation { border-top: 1px solid var(--border); margin-top: 16px; padding-top: 16px; }
+.recommendation h3, .recommendation h4 { margin: 8px 0; }
+.outcome-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; align-items: end; }
+.outcome-form label { color: var(--muted); font-size: .88rem; }
+.outcome-form button { align-self: end; }
 .form-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .form-grid button { justify-self: start; margin-top: 8px; }
 .check { display: flex !important; align-items: center; gap: 8px; }

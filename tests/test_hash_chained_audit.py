@@ -20,6 +20,11 @@ class HashChainedAuditTests(unittest.TestCase):
             self.assertEqual(second["previous_hash"], first["event_hash"])
             self.assertTrue(audit.verify("tenant-a"))
             self.assertTrue(audit.verify("tenant-b"))
+            recent_a = audit.list_recent("tenant-a", limit=1)
+            recent_b = audit.list_recent("tenant-b")
+            self.assertEqual(len(recent_a), 1)
+            self.assertEqual(recent_a[0]["payload"]["actor"], "person-a")
+            self.assertEqual({row["tenant_id"] for row in recent_b}, {"tenant-b"})
             rows = repository._connection.execute(
                 "SELECT * FROM audit_events WHERE tenant_id='tenant-a'").fetchall()
             self.assertEqual(len(rows), 2)
