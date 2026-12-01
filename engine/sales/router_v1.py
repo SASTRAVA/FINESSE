@@ -31,7 +31,9 @@ from ..mcp.base import mcp
 from ..orchestra.automation_worker import automation_scheduler
 from ..orchestra.jobs import jobs
 from ..orchestra.langgraph_conjunction import conjunction_engine
-from ..provisioning.manifest import ManifestRejected
+from ..provisioning.manifest import ManifestRejected, manifest_digest
+from ..provisioning.models import AutomationPackManifest
+from ..portable.signatures import SignatureVerificationError
 from ..rag.store import store as vector_store
 from ..safety_state import activate_emergency_stop, emergency_stop_active
 from ..security.toolchain import (
@@ -844,11 +846,112 @@ async def pending_automation_approvals(user: dict = Depends(current_sales_user))
         "job_id": item["id"],
         "pack_id": item.get("payload", {}).get("pack_id"),
         "automation_id": item.get("payload", {}).get("automation_id"),
+        "manifest_version": item.get("payload", {}).get("manifest_version"),
         "trigger": item.get("payload", {}).get("trigger"),
         "requested_by": item.get("actor_sub"),
         "created_at": item.get("created_at"),
+        "action_preview": _approval_action_preview(tenant_id, item),
     } for item in records if item.get("status") == "PENDING_APPROVAL"]
     return {"runs": pending}
+
+
+def _approval_action_preview(tenant_id: str, job: dict) -> dict | None:
+    payload = job.get("payload")
+    if not isinstance(payload, dict):
+        return None
+    pack_id = payload.get("pack_id")
+    version = payload.get("manifest_version")
+    digest = payload.get("manifest_sha256")
+    automation_id = payload.get("automation_id")
+    if not all(isinstance(value, str) and value for value in (
+            pack_id, version, digest, automation_id)):
+        return None
+    record = automation_scheduler.repository.get(
+        "tenant_automation_packs", tenant_id, f"{pack_id}:{version}")
+    if not isinstance(record, dict) or record.get("manifest_sha256") != digest:
+        return None
+    try:
+        manifest = AutomationPackManifest.model_validate(record.get("manifest"))
+        if (manifest.pack_id != pack_id or manifest.version != version
+                or manifest_digest(manifest) != digest):
+            return None
+    except (TypeError, ValueError):
+        return None
+    automation = next(
+        (item for item in manifest.automations
+         if item.automation_id == automation_id), None)
+    if (automation is None or not automation.approval_required
+            or automation.trigger != payload.get("trigger")):
+        return None
+    return {
+        "name": automation.name,
+        "description": automation.description,
+        "trigger": automation.trigger,
+        "external_side_effects": automation.external_side_effects,
+        "steps": [{
+            "number": index,
+            "capability": step.capability,
+            "input_fields": sorted(step.inputs),
+        } for index, step in enumerate(automation.steps, start=1)],
+    }
+
+
+@router.get("/portable/status")
+async def portable_status(user: dict = Depends(current_sales_user)):
+    tenant_id = _tenant(user)
+    repository = automation_scheduler.repository
+    registry = automation_scheduler.registry
+    active_packs = []
+    for pack_id, _pin in repository.list_items_page(
+            "tenant_automation_pack_pins", tenant_id):
+        try:
+            manifest = registry.get_active(tenant_id, pack_id)
+        except (KeyError, ManifestRejected, ValueError) as exc:
+            raise HTTPException(503, "active automation pack status is unavailable") from exc
+        if manifest is None:
+            continue
+        active_packs.append({
+            "pack_id": manifest.pack_id,
+            "version": manifest.version,
+            "tier": manifest.tier,
+        })
+
+    license_status = {
+        "required": cfg.DEPLOYMENT_MODE == "portable_ssd",
+        "status": "not_required",
+        "expires_at": None,
+        "pack_id": None,
+        "pack_version": None,
+        "tier": None,
+    }
+    if cfg.DEPLOYMENT_MODE == "portable_ssd":
+        from ..portable.license_gate import (
+            parse_public_keyring,
+            validate_license_pack_pin,
+            validate_portable_license,
+        )
+        try:
+            claims = validate_portable_license(
+                required=True,
+                license_file=cfg.PORTABLE_LICENSE_FILE,
+                public_key=cfg.PORTABLE_LICENSE_PUBLIC_KEY,
+                keyring=parse_public_keyring(cfg.PORTABLE_LICENSE_KEYRING),
+                tenant_id=cfg.PORTABLE_TENANT_ID,
+            )
+            if claims is None or claims["tenant_id"] != tenant_id:
+                raise HTTPException(403, "portable license is not available for this tenant")
+            validate_license_pack_pin(claims, registry)
+        except SignatureVerificationError as exc:
+            raise HTTPException(503, "portable license status is unavailable") from exc
+        license_status = {
+            "required": True,
+            "status": "valid",
+            "expires_at": claims["expires_at"],
+            "pack_id": claims["pack_id"],
+            "pack_version": claims["pack_version"],
+            "tier": claims["tier"],
+        }
+    return {"license": license_status, "active_packs": active_packs}
 
 
 @router.post("/jobs/{job_id}/approve")

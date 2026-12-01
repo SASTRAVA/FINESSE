@@ -107,6 +107,67 @@ def test_manual_run_is_tenant_scoped_idempotent_and_manifest_driven(tmp_path):
     asyncio.run(run())
 
 
+def test_approval_preview_and_portable_status_are_tenant_scoped(tmp_path, monkeypatch):
+    from engine.sales import router_v1
+    from engine.portable import license_gate
+
+    manifest = _manifest(trigger="manual", approval_required=True)
+    repository, _, scheduler, _ = _setup(tmp_path, manifest)
+    scheduler.enqueue_manual(
+        "tenant-a", manifest.pack_id, "approved_write",
+        actor_sub="requester", actor_role="Research Analyst",
+        request_key="preview-request")
+    monkeypatch.setattr(router_v1, "storage", repository)
+    monkeypatch.setattr(router_v1, "automation_scheduler", scheduler)
+    monkeypatch.setattr(router_v1.cfg, "DEPLOYMENT_MODE", "local")
+    principal = {"tenant_id": "tenant-a", "sub": "reviewer", "role": "CEO"}
+    app = FastAPI()
+    app.include_router(router_v1.router)
+    app.dependency_overrides[router_v1.current_sales_user] = lambda: principal
+
+    with TestClient(app) as client:
+        response = client.get("/api/v1/automations/runs/pending-approval")
+        assert response.status_code == 200
+        run = response.json()["runs"][0]
+        assert run["action_preview"]["name"]
+        assert run["action_preview"]["steps"][0]["capability"]
+        assert "inputs" not in run["action_preview"]["steps"][0]
+
+        status = client.get("/api/v1/portable/status")
+        assert status.status_code == 200
+        assert status.json()["license"]["status"] == "not_required"
+        assert status.json()["active_packs"][0]["pack_id"] == manifest.pack_id
+
+        claims = {
+            "tenant_id": "tenant-a",
+            "pack_id": manifest.pack_id,
+            "pack_version": manifest.version,
+            "tier": manifest.tier,
+            "expires_at": 4_000_000_000,
+        }
+        monkeypatch.setattr(router_v1.cfg, "DEPLOYMENT_MODE", "portable_ssd")
+        monkeypatch.setattr(license_gate, "parse_public_keyring", lambda _value: {})
+        monkeypatch.setattr(license_gate, "validate_portable_license",
+                            lambda **_kwargs: claims)
+        monkeypatch.setattr(license_gate, "validate_license_pack_pin",
+                            lambda _claims, _registry: None)
+        licensed_status = client.get("/api/v1/portable/status")
+        assert licensed_status.status_code == 200
+        assert licensed_status.json()["license"]["status"] == "valid"
+        assert licensed_status.json()["license"]["expires_at"] == claims["expires_at"]
+
+        principal["tenant_id"] = "tenant-b"
+        mismatch = client.get("/api/v1/portable/status")
+        assert mismatch.status_code == 403
+        monkeypatch.setattr(router_v1.cfg, "DEPLOYMENT_MODE", "local")
+        other_tenant = client.get("/api/v1/automations/runs/pending-approval")
+        assert other_tenant.status_code == 200
+        assert other_tenant.json()["runs"] == []
+        other_status = client.get("/api/v1/portable/status")
+        assert other_status.status_code == 200
+        assert other_status.json()["active_packs"] == []
+
+
 def test_read_only_failure_uses_exponential_backoff_then_completes(tmp_path):
     async def run():
         manifest = _manifest(trigger="manual")

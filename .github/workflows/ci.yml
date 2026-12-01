@@ -41,6 +41,9 @@ jobs:
       - name: Build operator workspace
         working-directory: frontend
         run: npm ci && npm run build
+      - name: Test operator dashboard components and API flows
+        working-directory: frontend
+        run: npm run test
       - name: Audit frontend dependencies
         working-directory: frontend
         run: npm audit --audit-level=moderate

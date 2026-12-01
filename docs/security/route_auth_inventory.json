@@ -1510,6 +1510,18 @@
     },
     {
       "authenticated": true,
+      "method": "GET",
+      "operation_id": "portable_status_api_v1_portable_status_get",
+      "path": "/api/v1/portable/status",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
       "method": "POST",
       "operation_id": "record_consent_api_v1_privacy_consent_post",
       "path": "/api/v1/privacy/consent",
