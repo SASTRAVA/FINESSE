@@ -66,6 +66,42 @@
     },
     {
       "authenticated": true,
+      "method": "DELETE",
+      "operation_id": "disable_alerts_api_alerts_worker_failures_delete",
+      "path": "/api/alerts/worker-failures",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "GET",
+      "operation_id": "alert_status_api_alerts_worker_failures_get",
+      "path": "/api/alerts/worker-failures",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "PUT",
+      "operation_id": "configure_alerts_api_alerts_worker_failures_put",
+      "path": "/api/alerts/worker-failures",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
       "method": "GET",
       "operation_id": "audit_route_api_audit_get",
       "path": "/api/audit",
@@ -1971,9 +2007,17 @@
     {
       "authenticated": false,
       "method": "GET",
+      "operation_id": "readiness_ready_get",
+      "path": "/ready",
+      "public_reason": "Readiness probe returns fixed component states without tenant or credential data.",
+      "security": []
+    },
+    {
+      "authenticated": false,
+      "method": "GET",
       "operation_id": "readyz_readyz_get",
       "path": "/readyz",
-      "public_reason": "Readiness probe returns only process readiness and backend name.",
+      "public_reason": "Compatibility readiness probe returns fixed component states only.",
       "security": []
     },
     {

@@ -75,7 +75,8 @@ jobs:
           engine/llm/semantic_cache.py engine/llm/budget_guard.py engine/orchestra/compactor.py
           engine/llm/concurrency_guard.py engine/observability/logging.py engine/observability/metrics.py
           engine/approvals/channels/slack.py engine/approvals/channels/email.py
-          engine/mcp/manifest_guard.py engine/webhooks/dispatcher.py
+          engine/mcp/manifest_guard.py engine/webhooks/dispatcher.py engine/webhooks/failure_alerts.py
+          engine/webhooks/router.py engine/connectors/sync_worker.py
           engine/exports/deliverables.py engine/portals/service.py engine/billing/stripe_meters.py
           engine/voice/pipeline_policy.py
           engine/sales/router_v1.py engine/sales/models.py engine/security/staff_oidc.py
@@ -92,7 +93,7 @@ jobs:
           tests/test_rag_retriever.py tests/test_rag_doc_lifecycle.py
           tests/test_rag_citations.py tests/test_qdrant_security_filters.py
           tests/test_enterprise_connectors.py
-          tests/test_route_auth_matrix.py
+          tests/test_route_auth_matrix.py tests/test_failure_alerts.py
           tests/test_llmops_p08.py tests/evals/
           tests/test_observability_p09.py
           tests/test_workflow_security_p10.py

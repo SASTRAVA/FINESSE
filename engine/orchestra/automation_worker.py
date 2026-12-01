@@ -25,6 +25,18 @@ _logger = logging.getLogger("finesse.automation.worker")
 _SCHEDULE_INTERVALS = {"daily": 24 * 60 * 60, "weekly": 7 * 24 * 60 * 60}
 
 
+def _enqueue_failure_alert(tenant_id: str, event_type: str, job_id: str,
+                           status: str, attempts: int) -> None:
+    try:
+        from ..webhooks.failure_alerts import failure_alerts
+
+        failure_alerts.enqueue(
+            tenant_id, event_type, job_id, status=status, attempts=attempts)
+    except Exception as exc:  # noqa: BLE001 - alerting must not interrupt automation work
+        _logger.warning("Could not enqueue automation failure alert: %s",
+                        type(exc).__name__)
+
+
 class AutomationWorkerError(RuntimeError):
     pass
 
@@ -44,6 +56,7 @@ class AutomationScheduler:
         self.tools = tool_registry
         self.registry = AutomationPackRegistry(repository)
         self._task: asyncio.Task | None = None
+        self._last_heartbeat_at: float | None = None
 
     @staticmethod
     def _pack_index_id(tenant_id: str, pack_id: str) -> str:
@@ -501,6 +514,9 @@ class AutomationScheduler:
                 "reason": type(exc).__name__,
             })
             self._update_run_index(record_id, failed, now)
+            _enqueue_failure_alert(
+                tenant_id, "automation.dead_letter", job_id,
+                failed.status, failed.attempts)
         except _AmbiguousSideEffect as exc:
             failed = self.jobs.require_reconciliation(
                 tenant_id, job_id, str(exc), now=now)
@@ -510,6 +526,9 @@ class AutomationScheduler:
                 "reason": type(exc).__name__,
             })
             self._update_run_index(record_id, failed, now)
+            _enqueue_failure_alert(
+                tenant_id, "automation.needs_reconciliation", job_id,
+                failed.status, failed.attempts)
         except AutomationWorkerError as exc:
             failed = self.jobs.fail(
                 tenant_id, job_id, "read-only automation capability failed", now=now)
@@ -522,6 +541,10 @@ class AutomationScheduler:
                 "reason": type(exc).__name__,
             })
             self._update_run_index(record_id, failed, now)
+            if failed.status == "dead_letter":
+                _enqueue_failure_alert(
+                    tenant_id, "automation.dead_letter", job_id,
+                    failed.status, failed.attempts)
         except Exception as exc:
             _logger.exception("Automation run failed unexpectedly for job %s", job_id)
             if self._has_uncertain_write(claimed):
@@ -533,6 +556,9 @@ class AutomationScheduler:
                     "job_id": job_id,
                     "reason": type(exc).__name__,
                 })
+                _enqueue_failure_alert(
+                    tenant_id, "automation.needs_reconciliation", job_id,
+                    failed.status, failed.attempts)
             else:
                 failed = self.jobs.fail(
                     tenant_id, job_id, "worker execution failed", now=now)
@@ -544,6 +570,10 @@ class AutomationScheduler:
                     "available_at": failed.available_at,
                     "reason": type(exc).__name__,
                 })
+                if failed.status == "dead_letter":
+                    _enqueue_failure_alert(
+                        tenant_id, "automation.dead_letter", job_id,
+                        failed.status, failed.attempts)
             self._update_run_index(record_id, failed, now)
         else:
             completed = self.jobs.complete(tenant_id, job_id, now=now)
@@ -856,11 +886,20 @@ class AutomationScheduler:
                 raise
             except Exception:
                 _logger.exception("Automation worker tick failed")
+            finally:
+                self._last_heartbeat_at = time.monotonic()
             await asyncio.sleep(10)
 
     def start(self) -> None:
         if self._task is None or self._task.done():
+            self._last_heartbeat_at = time.monotonic()
             self._task = asyncio.create_task(self.run_forever())
+
+    def health_status(self) -> dict[str, bool]:
+        running = self._task is not None and not self._task.done()
+        heartbeat = self._last_heartbeat_at
+        fresh = heartbeat is not None and time.monotonic() - heartbeat <= 30
+        return {"running": running, "heartbeat_fresh": fresh}
 
     async def stop(self) -> None:
         if self._task is None:
@@ -871,6 +910,7 @@ class AutomationScheduler:
         except asyncio.CancelledError:
             pass
         self._task = None
+        self._last_heartbeat_at = None
 
 
 class _AmbiguousSideEffect(AutomationWorkerError):

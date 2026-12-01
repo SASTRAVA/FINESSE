@@ -195,7 +195,13 @@ def test_read_only_failure_uses_exponential_backoff_then_completes(tmp_path):
     asyncio.run(run())
 
 
-def test_write_job_waits_for_tenant_approval_and_never_retries_uncertain_side_effect(tmp_path):
+def test_write_job_waits_for_tenant_approval_and_never_retries_uncertain_side_effect(
+        tmp_path, monkeypatch):
+    alerts = []
+    monkeypatch.setattr(
+        "engine.webhooks.failure_alerts.failure_alerts.enqueue",
+        lambda *args, **kwargs: alerts.append((args, kwargs)))
+
     async def run():
         manifest = _manifest(trigger="manual", approval_required=True)
         _, audit, scheduler, tools = _setup(
@@ -224,6 +230,8 @@ def test_write_job_waits_for_tenant_approval_and_never_retries_uncertain_side_ef
         assert decisions[0]["reviewer_id"] == "tenant-ceo@example.test"
 
     asyncio.run(run())
+    assert alerts[0][0][1] == "automation.needs_reconciliation"
+    assert alerts[0][0][0] == "tenant-a"
 
 
 def test_stale_pending_approval_can_be_rejected_but_not_approved(tmp_path):

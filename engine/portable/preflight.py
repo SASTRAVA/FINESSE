@@ -5,8 +5,8 @@ import json
 import platform
 import plistlib
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 from dotenv import dotenv_values
 
@@ -94,6 +94,8 @@ def validate_portable_preflight(
     encryption_checker: Callable[[Path], bool] | None = None,
     mount_checker: Callable[[Path], bool] | None = None,
     require_license: bool = True,
+    verify_signed_license: bool = False,
+    license_file: str | Path | None = None,
 ) -> Path:
     """Require the project on a mounted encrypted volume and complete portable config."""
     root = Path(project_root).resolve()
@@ -116,6 +118,25 @@ def validate_portable_preflight(
         if str(values.get("PORTABLE_LICENSE_REQUIRED", "true")).casefold() not in {
                 "1", "true", "yes", "on"}:
             raise PortablePreflightError("portable license enforcement must be enabled")
+        if verify_signed_license:
+            from .license_gate import parse_public_keyring, validate_portable_license
+
+            license_path = Path(license_file) if license_file else (
+                root / "portable-runtime" / "data" / "license.json")
+            if not license_path.is_absolute():
+                license_path = root / license_path
+            try:
+                validate_portable_license(
+                    required=True,
+                    license_file=license_path,
+                    public_key=str(values.get("PORTABLE_LICENSE_PUBLIC_KEY", "") or ""),
+                    keyring=parse_public_keyring(
+                        str(values.get("PORTABLE_LICENSE_KEYRING", "") or "")),
+                    tenant_id=str(values.get("PORTABLE_TENANT_ID", "") or ""),
+                )
+            except (OSError, ValueError, RuntimeError) as exc:
+                raise PortablePreflightError(
+                    f"signed portable license could not be verified: {exc}") from exc
     mount_value = str(values.get("FINESSE_SSD_ROOT", "") or "").strip()
     if not mount_value:
         raise PortablePreflightError("FINESSE_SSD_ROOT must identify the mounted SSD root")

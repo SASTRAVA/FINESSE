@@ -36,12 +36,13 @@ def verify_delivery(body: bytes, secret: str, timestamp: str, signature: str,
 
 
 async def dispatch(url: str, event: dict, secret: str, *, client=None,
-                   retries: int = 5) -> dict:
+                   retries: int = 5, delivery_id: str | None = None) -> dict:
     if retries < 0 or retries > 5:
         raise ValueError("retries must be between 0 and 5")
     validate_public_target_url(url)
     body = json.dumps(event, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    headers = {"Content-Type": "application/json", **sign_delivery(body, secret)}
+    headers = {"Content-Type": "application/json",
+               **sign_delivery(body, secret, delivery_id=delivery_id)}
     owns_client = client is None
     http = client or httpx.AsyncClient(timeout=10.0, follow_redirects=False)
     try:

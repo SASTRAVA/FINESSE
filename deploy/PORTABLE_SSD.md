@@ -72,7 +72,8 @@ encryption status; verify that separately with the drive vendor.
 ## Start and verify
 
 Run from the repository root after connecting the SSD using the launcher, which
-checks the host-encrypted volume and signed tenant/pack entitlement:
+checks Docker Engine/Compose availability, mounted-volume encryption, available
+SSD space, and the signed tenant license before starting:
 
 ```powershell
 scripts/finesse-start.ps1
@@ -81,9 +82,10 @@ Invoke-RestMethod http://127.0.0.1:8600/health
 Invoke-RestMethod http://127.0.0.1:8600/api/health
 ```
 
-The start scripts first verify the mounted, host-encrypted volume and portable
-configuration. On Windows, `scripts/finesse-start.ps1` then validates Compose,
-starts the stack, waits for `/readyz`, and opens the workspace. Stop with
+The start scripts first verify the mounted, host-encrypted volume, portable
+configuration, and signed license. They use an already-loaded FINESSE image or
+build it when missing, require the staged Ollama image, validate Compose, start
+the stack, and wait for `/ready` before opening the workspace. Stop with
 `scripts/finesse-stop.ps1`; it waits for active jobs and checkpoints/backups
 SQLite before reporting that the stack stopped.
 

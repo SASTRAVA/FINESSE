@@ -15,11 +15,24 @@ SCHEDULER_TENANT = "__connector_scheduler__"
 _logger = logging.getLogger("finesse.connectors.scheduler")
 
 
+def _enqueue_failure_alert(tenant_id: str, event_type: str, connector_id: str,
+                           status: str, attempts: int) -> None:
+    try:
+        from ..webhooks.failure_alerts import failure_alerts
+
+        failure_alerts.enqueue(
+            tenant_id, event_type, connector_id, status=status, attempts=attempts)
+    except Exception as exc:  # noqa: BLE001 - alerting must not interrupt connector work
+        _logger.warning("Could not enqueue connector failure alert: %s",
+                        type(exc).__name__)
+
+
 class ConnectorSyncScheduler:
     def __init__(self, repository: PlatformStorage = storage):
         self.repository = repository
         self._task: asyncio.Task | None = None
         self._operation_locks: dict[tuple[str, str], asyncio.Lock] = {}
+        self._last_heartbeat_at: float | None = None
 
     def operation_lock(self, tenant_id: str, connector_id: str) -> asyncio.Lock:
         key = (tenant_id, connector_id)
@@ -141,12 +154,21 @@ class ConnectorSyncScheduler:
                 except ReauthorizationRequired:
                     self._save_outcome(record_id, error="reauth_required",
                                        now=current_time, pause=True)
+                    _enqueue_failure_alert(
+                        tenant_id, "connector.reauth_required", connector_id,
+                        "reauth_required", int(record.get("attempts", 0)))
                 except (KeyError, OSError, RuntimeError, ValueError) as exc:
                     _logger.warning(
                         "Connector sync failed for tenant-scoped schedule %s: %s",
                         record_id, type(exc).__name__)
                     self._save_outcome(record_id, error=type(exc).__name__,
                                        now=current_time)
+                    attempts = int(record.get("attempts", 0)) + 1
+                    if attempts >= 3 and attempts % 3 == 0:
+                        _enqueue_failure_alert(
+                            tenant_id, "connector.repeated_failure",
+                            f"{connector_id}:{attempts}",
+                            "sync_failed", attempts)
                 else:
                     self._save_outcome(record_id, error=None, now=current_time)
                 processed += 1
@@ -162,11 +184,20 @@ class ConnectorSyncScheduler:
                 raise
             except Exception:
                 _logger.exception("Connector scheduler tick failed")
+            finally:
+                self._last_heartbeat_at = time.monotonic()
             await asyncio.sleep(30)
 
     def start(self) -> None:
         if self._task is None or self._task.done():
+            self._last_heartbeat_at = time.monotonic()
             self._task = asyncio.create_task(self.run_forever())
+
+    def health_status(self) -> dict[str, bool]:
+        running = self._task is not None and not self._task.done()
+        heartbeat = self._last_heartbeat_at
+        fresh = heartbeat is not None and time.monotonic() - heartbeat <= 90
+        return {"running": running, "heartbeat_fresh": fresh}
 
     async def stop(self) -> None:
         if self._task is None:
@@ -177,6 +208,7 @@ class ConnectorSyncScheduler:
         except asyncio.CancelledError:
             pass
         self._task = None
+        self._last_heartbeat_at = None
 
 
 connector_sync_scheduler = ConnectorSyncScheduler()

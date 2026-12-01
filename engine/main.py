@@ -23,6 +23,7 @@ import asyncio
 import hmac
 import ipaddress
 import logging
+import math
 import re
 import time
 import uuid
@@ -96,6 +97,7 @@ from .security.jwks_manager import JWTKeyError, jwks_manager
 from .security.scim_router import router as _scim_router
 from .security.toolchain import erasure_certificate
 from .security.ws_tickets import consume_ticket, issue_ticket
+from .webhooks.failure_alerts import failure_alert_scheduler
 
 app = FastAPI(title="SASTRAVA FINESSE", version="0.1.0")
 if cfg.JSON_LOGGING:
@@ -423,12 +425,12 @@ async def _startup():
         from .portable.license_gate import validate_license_pack_pin
         from .provisioning.manifest import AutomationPackRegistry
         validate_license_pack_pin(portable_license, AutomationPackRegistry(storage))
-    _ready = True
     if cfg.IS_VERCEL:
         try:
             await _seed_vercel_catalog()
         except Exception:
             _logger.exception("Vercel public catalog seeding failed")
+        _ready = True
         await bus.emit("system", "core", "FINESSE online",
                        backend=llm.backend_name(), store=store.backend_name(),
                        embed=embedder.backend, bg_tasks=0)
@@ -458,9 +460,11 @@ async def _startup():
         connector_tasks = 1
     from .orchestra.automation_worker import automation_scheduler
     automation_scheduler.start()
+    failure_alert_scheduler.start()
     await bus.emit("system", "core", "FINESSE online", backend=llm.backend_name(),
                    store=store.backend_name(), embed=embedder.backend,
                    bg_tasks=n + connector_tasks + 1)
+    _ready = True
 
 
 async def _seed_vercel_catalog() -> None:
@@ -494,6 +498,7 @@ async def _shutdown():
         await connector_sync_scheduler.stop()
         from .orchestra.automation_worker import automation_scheduler
         await automation_scheduler.stop()
+        await failure_alert_scheduler.stop()
         crawler.stop_background()
 
 
@@ -1486,11 +1491,114 @@ async def healthz():
     return JSONResponse({"status": "alive"})
 
 
+def _database_ready() -> bool:
+    try:
+        with storage.transaction("__health_probe__") as connection:
+            connection.execute("SELECT 1").fetchone()
+        return True
+    except Exception:
+        return False
+
+
+def _portable_license_ready() -> bool:
+    if cfg.DEPLOYMENT_MODE != "portable_ssd":
+        return True
+    try:
+        from .portable.license_gate import (
+            parse_public_keyring,
+            validate_license_pack_pin,
+            validate_portable_license,
+        )
+        from .provisioning.manifest import AutomationPackRegistry
+
+        license_data = validate_portable_license(
+            required=True,
+            license_file=cfg.PORTABLE_LICENSE_FILE,
+            public_key=cfg.PORTABLE_LICENSE_PUBLIC_KEY,
+            keyring=parse_public_keyring(cfg.PORTABLE_LICENSE_KEYRING),
+            tenant_id=cfg.PORTABLE_TENANT_ID)
+        validate_license_pack_pin(license_data, AutomationPackRegistry(storage))
+        return True
+    except Exception:
+        return False
+
+
+def _worker_ready(worker) -> bool:
+    status = worker.health_status()
+    return status.get("running") is True and status.get("heartbeat_fresh") is True
+
+
+def _connector_tokens_ready() -> str:
+    if cfg.DEPLOYMENT_MODE == "portable_ssd":
+        return "disabled"
+    from .connectors.sync_worker import SCHEDULER_TENANT
+
+    try:
+        after = ""
+        while True:
+            schedules = storage.list_items_page(
+                "connector_sync_schedules", SCHEDULER_TENANT,
+                after_record_id=after, limit=500)
+            if not schedules:
+                break
+            for record_id, schedule in schedules:
+                after = record_id
+                status = schedule.get("status")
+                if status == "PAUSED_REAUTH":
+                    return "degraded"
+                if status != "ACTIVE":
+                    continue
+                tenant_id = schedule.get("target_tenant_id")
+                connector_id = schedule.get("connector_id")
+                if not isinstance(tenant_id, str) or not isinstance(connector_id, str):
+                    return "degraded"
+                state = storage.get("connector_sync_states", tenant_id, connector_id)
+                expiry = state.get("token_expires_at") if state else None
+                if (not state or state.get("status") != "ACTIVE"
+                        or not state.get("token_envelope")
+                        or isinstance(expiry, bool)
+                        or not isinstance(expiry, (int, float))
+                        or not math.isfinite(expiry)
+                        or expiry <= time.time()):
+                    return "degraded"
+            if len(schedules) < 500:
+                break
+        return "ok"
+    except Exception:
+        return "degraded"
+
+
+@app.get("/ready")
+async def readiness():
+    from .orchestra.automation_worker import automation_scheduler
+
+    checks = {
+        "lifecycle": "draining" if _draining else "ready" if _ready else "starting",
+        "database": "ok" if _database_ready() else "unavailable",
+        "workers": "ok",
+        "license": "ok" if _portable_license_ready() else "invalid",
+        "connectors": _connector_tokens_ready(),
+    }
+    if not cfg.IS_VERCEL:
+        workers = [automation_scheduler, failure_alert_scheduler]
+        if cfg.DEPLOYMENT_MODE != "portable_ssd":
+            workers.append(connector_sync_scheduler)
+        if not all(_worker_ready(worker) for worker in workers):
+            checks["workers"] = "unavailable"
+    ready = (
+        checks["lifecycle"] == "ready"
+        and checks["database"] == "ok"
+        and checks["workers"] == "ok"
+        and checks["license"] == "ok"
+    )
+    return JSONResponse(
+        {"status": "ready" if ready else "not_ready", "checks": checks},
+        status_code=200 if ready else 503)
+
+
 @app.get("/readyz")
 async def readyz():
-    if _draining or not _ready:
-        return JSONResponse({"status": "not_ready", "draining": _draining}, status_code=503)
-    return JSONResponse({"status": "ready", "store": store.backend_name()})
+    return await readiness()
 
 
 @app.get("/metrics", dependencies=[Depends(require("read:all"))], include_in_schema=True)
@@ -1626,6 +1734,9 @@ app.include_router(create_connector_router(current_user))
 from .advisor.router import create_router as create_advisor_router  # noqa: E402
 
 app.include_router(create_advisor_router(current_user))
+from .webhooks.router import create_router as create_alert_router  # noqa: E402
+
+app.include_router(create_alert_router(current_user))
 
 
 @app.delete("/api/v1/knowledge/documents/{doc_id}")
