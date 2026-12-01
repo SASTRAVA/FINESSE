@@ -190,13 +190,16 @@ embedding backend to keep its function bundle within the platform size limit.
 The repository includes a Docker Compose profile for running FINESSE as a
 loopback-only local server with SQLite, embedded Qdrant, and local Ollama
 models stored under `portable-runtime/`. It also includes a guarded stop and
-SQLite backup helper at `scripts/portable_safe_stop.py`, plus offline Ed25519
-verification helpers for license documents and update bundles. The verifier
-is not yet integrated into startup or an update installer. This setup is a
+SQLite backup helper at `scripts/portable_safe_stop.py`, required offline
+Ed25519 license validation bound to a tenant's exact reviewed automation-pack
+pin, signed image updates with health-check rollback, encrypted tenant backup
+and restore, and host-encryption preflight checks. This setup is a
 host-assisted portable server: it is not a bootable OS, does not relocate
-Docker's image layers or host logs onto the SSD, and cannot provide hardware
-encryption, physical unlock, or safe-eject guarantees by itself. See
-[deploy/PORTABLE_SSD.md](deploy/PORTABLE_SSD.md) for setup and hardware limits.
+Docker's image layers or host logs onto the SSD, and cannot attest vendor
+hardware encryption, physical unlock, or safe-eject guarantees by itself. See
+[deploy/PORTABLE_SSD.md](deploy/PORTABLE_SSD.md) and
+[docs/PORTABLE_LICENSE.md](docs/PORTABLE_LICENSE.md) for setup and operational
+limits.
 
 ## Quick start (Windows PowerShell)
 

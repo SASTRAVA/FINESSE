@@ -11,6 +11,7 @@ from engine.provisioning.manifest import (
     AutomationPackRegistry,
     ManifestRejected,
     load_manifest,
+    manifest_digest,
     validate_manifest,
 )
 from engine.provisioning.models import AutomationPackManifest, TenantBusinessProfile
@@ -109,7 +110,10 @@ def test_tenant_profile_pins_activation_and_rollback_are_isolated(tmp_path):
     registry.save_profile("tenant-a", _profile(connectors=["github"]))
     registry.save_profile("tenant-b", _profile())
 
-    registry.register_reviewed_version("tenant-a", manifest_v1, reviewed_by="consultant-a")
+    assert manifest_v1.tier == "starter"
+    digest_v1 = registry.register_reviewed_version(
+        "tenant-a", manifest_v1, reviewed_by="consultant-a")
+    assert digest_v1 == manifest_digest(manifest_v1)
     registry.register_reviewed_version("tenant-a", manifest_v2, reviewed_by="consultant-a")
     registry.activate("tenant-a", "starter_growth", "1.0.0")
     registry.activate("tenant-a", "starter_growth", "1.1.0")

@@ -72,6 +72,7 @@ class AutomationPackManifest(StrictModel):
     schema_version: Literal["1"]
     pack_id: str = Field(pattern=_IDENTIFIER)
     version: str = Field(pattern=r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
+    tier: str = Field(default="starter", pattern=r"^[a-z][a-z0-9_-]{0,31}$")
     required_connectors: list[str] = Field(default_factory=list, max_length=30)
     automations: list[AutomationDefinition] = Field(min_length=1, max_length=50)
 

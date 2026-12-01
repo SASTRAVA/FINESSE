@@ -38,6 +38,11 @@ def _digest(value: dict) -> str:
     return hashlib.sha256(_canonical_json(value)).hexdigest()
 
 
+def manifest_digest(manifest: AutomationPackManifest) -> str:
+    """Return the version-pinned digest for a validated manifest model."""
+    return _digest(manifest.model_dump(mode="json"))
+
+
 def _registered_capabilities() -> tuple[set[str], set[str]]:
     from ..mcp import mcp
 
@@ -194,7 +199,7 @@ class AutomationPackRegistry:
             write_capabilities=self.write_capabilities,
         )
         value = manifest.model_dump(mode="json")
-        digest = _digest(value)
+        digest = manifest_digest(manifest)
         record_id = f"{manifest.pack_id}:{manifest.version}"
         record = {
             "manifest": value,

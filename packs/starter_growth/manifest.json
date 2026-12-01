@@ -2,6 +2,7 @@
   "schema_version": "1",
   "pack_id": "starter_growth",
   "version": "1.0.0",
+  "tier": "starter",
   "required_connectors": [
     "github"
   ],

@@ -4,10 +4,19 @@ param(
     [int]$WaitSeconds = 180
 )
 $ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+Push-Location $root
+try {
 $compose = "deploy/compose.portable.yaml"
 if (-not (Test-Path -LiteralPath $EnvFile) -or -not (Test-Path -LiteralPath $compose)) {
     throw "Portable env and Compose files must exist. Copy .env.portable.example to .env.portable first."
 }
+if (-not [System.IO.Path]::IsPathRooted($EnvFile)) {
+    $EnvFile = Join-Path $root $EnvFile
+}
+python scripts/portable_preflight.py --env-file $EnvFile --compose-file $compose
+if ($LASTEXITCODE -ne 0) { throw "Portable host preflight failed." }
+$Port = [int](python -c "from dotenv import dotenv_values; import sys; print(dotenv_values(sys.argv[1]).get('FINESSE_PORT') or '8600')" $EnvFile)
 docker compose --env-file $EnvFile -f $compose config --quiet
 if ($LASTEXITCODE -ne 0) { throw "Portable Compose configuration is invalid." }
 docker compose --env-file $EnvFile -f $compose up --no-build -d
@@ -25,3 +34,6 @@ do {
 } while ((Get-Date) -lt $deadline)
 docker compose --env-file $EnvFile -f $compose ps
 throw "FINESSE did not become ready within $WaitSeconds seconds."
+} finally {
+    Pop-Location
+}

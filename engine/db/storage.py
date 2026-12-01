@@ -9,52 +9,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 from ..config import cfg
-
-TABLES = (
-    "tenants", "users", "services", "icps", "campaigns", "companies", "contacts",
-    "leads", "lead_campaigns", "email_messages", "email_events", "calls",
-    "consent_records", "suppression_entries", "activities", "meetings", "jobs",
-    "audit_logs", "gatekeeper_approvals", "scan_tasks", "scan_findings",
-    "scan_evidence", "catalog_repositories",
-    "tenant_secrets",
-    "tenant_business_profiles",
-    "tenant_business_kpis",
-    "advisor_recommendations",
-    "advisor_outcomes",
-    "tenant_automation_packs",
-    "tenant_automation_pack_pins",
-    "automation_effects",
-    "automation_reviewer_grants",
-    "automation_worker_index",
-    "ws_tickets",
-    "user_mfa_factors",
-    "auth_challenges",
-    "tenant_identity_settings",
-    "jwks_signing_keys",
-    "revoked_sessions",
-    "auth_sessions",
-    "scim_tokens",
-    "scim_token_index",
-    "tenant_encryption_keys",
-    "knowledge_documents",
-    "knowledge_document_versions",
-    "connector_sync_states",
-    "connector_sync_schedules",
-    "connector_oauth_states",
-    "prompt_templates",
-    "tenant_llm_budgets",
-    "llm_usage_ledger",
-    "approval_channel_configs",
-    "mcp_server_registrations",
-    "outbound_webhooks",
-    "webhook_deliveries",
-    "client_portals",
-    "portal_shared_deliverables",
-    "billing_meter_events",
-    "breach_incidents",
-    "dsar_erasure_requests",
-    "feature_kill_switches",
-)
+from .tables import TABLES
 
 
 class PlatformStorage:
