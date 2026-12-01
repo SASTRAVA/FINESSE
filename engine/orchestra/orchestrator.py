@@ -147,7 +147,8 @@ class Orchestrator:
             from ..hermes import hermes
             asyncio.create_task(hermes.observe(directive=directive, deliverable=final,
                                                agents=[r.role for r in results], trace=trace,
-                                               sensitivity=effective_sensitivity))
+                                               sensitivity=effective_sensitivity,
+                                               tenant_id=tenant_id))
         response = {
             "trace": trace,
             "directive": directive,
@@ -194,7 +195,8 @@ class Orchestrator:
             from ..hermes import hermes
             asyncio.create_task(hermes.observe(directive=f"[{spec.title}] {task}",
                                                deliverable=result.output, agents=[result.role],
-                                               trace=trace, sensitivity=result.sensitivity))
+                                               trace=trace, sensitivity=result.sensitivity,
+                                               tenant_id=tenant_id))
         return {"trace": trace, "agent": spec.key, "title": spec.title, "lane": spec.lane,
                 "output": result.output, "elapsed": round(elapsed, 2), "steps": result.steps,
                 "vault_note": note_path}

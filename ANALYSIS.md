@@ -5,6 +5,9 @@ Scope: read-only static review of the full repository, plus local, non-network v
 No files in the repository were modified except the creation of this report. No security scanners,
 external providers, or live deployments were contacted.
 
+> **Superseded:** This analysis covers HEAD `66643a2`, not the current checkout. Use
+> [docs/PROJECT_ANALYSIS.md](docs/PROJECT_ANALYSIS.md) for current findings and checkpoints.
+
 ---
 
 ## 1. Executive verdict

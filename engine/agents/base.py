@@ -137,7 +137,8 @@ class Agent:
                                trace=self.trace)
                 output = await llm.reflect(system, task, output, role=self.spec.model_role,
                                            max_tokens=self.spec.max_tokens, lane=self.spec.lane,
-                                           sensitivity=ctx_info["sensitivity"])
+                                           sensitivity=ctx_info["sensitivity"],
+                                           tenant_id=tenant_id)
                 steps += 1
         else:
             output = await llm.chat(system, user, role=self.spec.model_role,

@@ -1,14 +1,13 @@
-[readme.md](https://github.com/user-attachments/files/35696153/readme.md)
-# FINESSE
+# FINESSE by SASTRAVA
 
-FINESSE is a Python AI workspace for SASTRAVA. It combines role-aware AI agents,
-retrieval-augmented generation (RAG), a local Qdrant knowledge store, an
-orchestrator, a FastAPI service, and browser dashboards.
+**A local-first AI workspace and business-automation platform, designed toward an "AI HQ in a Box."**
+
+FINESSE brings together role-aware AI agents, tenant- and lane-scoped retrieval-augmented generation (RAG), a FastAPI service, and a React operator workspace. It supports hosted inference as well as local model deployments, and includes a host-assisted portable SSD profile for offline-capable use.
 
 > **Status:** prototype / development software. It is not yet hardened or
 > load-tested for internet-facing or regulated production use. See
-> [PROJECT_REPORT.md](PROJECT_REPORT.md) for the architecture, data flows, and
-> prioritized findings.
+> [docs/PROJECT_ANALYSIS.md](docs/PROJECT_ANALYSIS.md) for the current
+> architecture, production-readiness findings, and development checkpoints.
 > See [DEPLOY_TO_VERCEL.md](DEPLOY_TO_VERCEL.md) for the deployment setup and
 > [docs/FINESSE_REQUIREMENTS.md](docs/FINESSE_REQUIREMENTS.md) for the PRD-to-code map.
 > See [ATLAS.md](ATLAS.md) for the prompt-by-prompt construction status and
@@ -19,18 +18,26 @@ orchestrator, a FastAPI service, and browser dashboards.
 > [docs/FRONTEND_PAGES_REPORT.md](docs/FRONTEND_PAGES_REPORT.md) for the full
 > frontend screen inventory, route behavior, architecture, and deployment finding.
 
+## Product direction
+
+- **Local-first business context:** Index an authorized Obsidian Markdown vault and retrieve permitted context through Qdrant. Local embeddings are available; hosted model requests may still transmit prompts and retrieved context to the configured provider.
+- **Governed automation:** Keep external write actions behind explicit Gatekeeper approval. Sales workflows use synthetic data by default, and live integrations require separate configuration and authorization.
+- **Consulting workflows:** Organize SASTRAVA's six service lines around Listen, Shape, and Deliver, with outputs presented as reviewable plans rather than guaranteed outcomes.
+- **Portable deployment:** Run a local, loopback-only server from a portable SSD with Docker Compose. This is a host-assisted container deployment, not a bootable operating system; see [deploy/PORTABLE_SSD.md](deploy/PORTABLE_SSD.md).
+
 ## Live notebook environments
 
 - **Kaggle:** [FINESSE full-stack environment](https://www.kaggle.com/code/sastrava/finesse)
-- **Google Colab:** [FINESSE full-stack environment](https://colab.research.google.com/drive/140GacKX2nNmCW0H_2x1YOKyoJkLWBrhS)
+- **Google Colab:** [FINESSE full-stack environment](https://colab.research.google.com/drive/1OpzVdThQHwaRZSJyGg0Xzf0HpKZ58nI-)
 - **Source notebook:** [`notebooks/kaggle_finesse_full_environment.ipynb`](notebooks/kaggle_finesse_full_environment.ipynb)
 
-These hosted pages use the same generated notebook. In Kaggle, enable Internet and
-a GPU accelerator in Settings. In Colab, select a GPU runtime in **Runtime → Change
-runtime type**. GPU availability and RAM quotas are controlled by the host, not by
-the notebook. See [`kaggle/README.md`](kaggle/README.md) for settings and secrets,
-and [`deploy/virtual_server/README.md`](deploy/virtual_server/README.md) for the
-durable public-service deployment.
+The tracked notebook is generated from `kaggle/build_notebook.py`; the hosted
+Colab copy must be refreshed separately when notebook source changes. In Kaggle,
+enable Internet and a GPU accelerator in Settings. In Colab, select a GPU runtime
+in **Runtime → Change runtime type**. GPU availability and RAM quotas are
+controlled by the host, not by the notebook. See [`kaggle/README.md`](kaggle/README.md)
+for settings and secrets, and [`deploy/virtual_server/README.md`](deploy/virtual_server/README.md)
+for the durable public-service deployment.
 
 ## What it does
 
@@ -401,7 +408,7 @@ python run.py --index       # index Markdown files in the configured vault
 python run.py --seed        # create demo users with one-time random passwords
 python run.py --reweave     # rebuild Obsidian links
 python run.py --manifest    # regenerate the vault manifest
-python -m unittest discover -s tests
+python -m pytest tests/ -v
 ```
 
 The seed command prints each new demo password once; it is intended only for

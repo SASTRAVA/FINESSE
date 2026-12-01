@@ -15,7 +15,7 @@ import re
 from typing import List
 
 from ..config import cfg
-from ..llm.provider import is_sensitive_for_egress, scrub_outbound
+from ..llm.provider import DataEgressBlocked, is_sensitive_for_egress, scrub_outbound
 
 _DIM_FALLBACK = 384
 _SYNONYM_GROUPS = (
@@ -91,7 +91,17 @@ class Embedder:
             out.append([x / n for x in vec])
         return out
 
-    async def _embed_nim(self, texts: List[str], *, client=None) -> List[List[float]]:
+    async def _embed_nim(self, texts: List[str], *, tenant_id: str,
+                         sensitivity: str = "internal", client=None) -> List[List[float]]:
+        if not isinstance(tenant_id, str) or not tenant_id.strip():
+            raise ValueError("tenant_id is required for hosted embeddings")
+        from ..feature_flags import kill_switches
+        if not kill_switches.enabled("cloud_llm_egress_enabled", tenant_id, default=False):
+            raise DataEgressBlocked("cloud embedding egress is disabled")
+        if (is_sensitive_for_egress(sensitivity)
+                and not cfg.ALLOW_CONFIDENTIAL_EXTERNAL_EGRESS):
+            raise DataEgressBlocked(
+                f"{sensitivity} embedding blocked: confidential external egress is disabled")
         if client is None:
             from openai import AsyncOpenAI
             client = AsyncOpenAI(base_url=cfg.NIM_BASE_URL, api_key=cfg.NVIDIA_API_KEY)
@@ -102,27 +112,42 @@ class Embedder:
             extra_body={"input_type": "passage"})
         return [d.embedding for d in resp.data]
 
-    async def embed(self, texts: List[str], *, sensitivity: str = "internal") -> List[List[float]]:
+    async def embed(self, texts: List[str], *, tenant_id: str | None = None,
+                    sensitivity: str = "internal") -> List[List[float]]:
+        if not isinstance(tenant_id, str) or not tenant_id.strip():
+            raise ValueError("tenant_id is required for embeddings")
         if not texts:
             return []
         sensitive = is_sensitive_for_egress(sensitivity)
-        if (self.backend == "nim" and sensitive
-                and not cfg.ALLOW_CONFIDENTIAL_EXTERNAL_EGRESS):
-            return await asyncio.to_thread(self._embed_hash, texts)
         if self.backend == "local":
             return await asyncio.to_thread(self._embed_local, texts)
         if self.backend == "nim":
-            return await self._embed_nim(texts)
+            from ..feature_flags import kill_switches
+            egress_enabled = kill_switches.enabled(
+                "cloud_llm_egress_enabled", tenant_id, default=False)
+            if (not egress_enabled
+                    or (sensitive and not cfg.ALLOW_CONFIDENTIAL_EXTERNAL_EGRESS)):
+                return await asyncio.to_thread(self._embed_hash, texts)
+            return await self._embed_nim(
+                texts, tenant_id=tenant_id, sensitivity=sensitivity)
         return await asyncio.to_thread(self._embed_hash, texts)
 
-    async def embed_one(self, text: str, *, sensitivity: str = "confidential") -> List[float]:
+    async def embed_one(self, text: str, *, tenant_id: str | None = None,
+                        sensitivity: str = "confidential") -> List[float]:
+        if not isinstance(tenant_id, str) or not tenant_id.strip():
+            raise ValueError("tenant_id is required for embeddings")
         sensitive = is_sensitive_for_egress(sensitivity)
         if self.backend == "local":
             return (await asyncio.to_thread(self._embed_local, [text], query=True))[0]
-        if self.backend == "nim" and sensitive and not cfg.ALLOW_CONFIDENTIAL_EXTERNAL_EGRESS:
-            return (await asyncio.to_thread(self._embed_hash, [text]))[0]
         if self.backend == "nim":
-            return (await self._embed_nim([text]))[0]
+            from ..feature_flags import kill_switches
+            egress_enabled = kill_switches.enabled(
+                "cloud_llm_egress_enabled", tenant_id, default=False)
+            if (not egress_enabled
+                    or (sensitive and not cfg.ALLOW_CONFIDENTIAL_EXTERNAL_EGRESS)):
+                return (await asyncio.to_thread(self._embed_hash, [text]))[0]
+            return (await self._embed_nim(
+                [text], tenant_id=tenant_id, sensitivity=sensitivity))[0]
         return (await asyncio.to_thread(self._embed_hash, [text]))[0]
 
 

@@ -35,7 +35,7 @@ def test_breach_deadline_and_retention_floor_are_explicit():
 def test_global_kill_switch_override_and_tenant_override():
     store = PlatformStorage(":memory:")
     flags = KillSwitches(store)
-    assert flags.enabled("cloud_llm_egress_enabled", "tenant")
+    assert not flags.enabled("cloud_llm_egress_enabled", "tenant")
     flags.set("cloud_llm_egress_enabled", False, actor="admin", reason="incident")
     assert not flags.enabled("cloud_llm_egress_enabled", "tenant")
     flags.set("cloud_llm_egress_enabled", True, tenant_id="tenant",

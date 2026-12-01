@@ -28,7 +28,7 @@ starts the FastAPI backend, runs the test suites, and verifies the environment.
 ## Hosted pages
 
 - **Kaggle:** [FINESSE full-stack environment](https://www.kaggle.com/code/sastrava/finesse)
-- **Google Colab:** [FINESSE full-stack environment](https://colab.research.google.com/drive/140GacKX2nNmCW0H_2x1YOKyoJkLWBrhS)
+- **Google Colab:** [FINESSE full-stack environment](https://colab.research.google.com/drive/1OpzVdThQHwaRZSJyGg0Xzf0HpKZ58nI-)
 
 ## Required Kaggle settings (UI, before running)
 
@@ -49,8 +49,8 @@ starts the FastAPI backend, runs the test suites, and verifies the environment.
 - No security scanners or external provider actions are run by this notebook.
 
 Set `FULL_STACK = True` in the configuration cell to attempt PostgreSQL + Redis +
-Qdrant. If apt is unavailable, the notebook falls back to SQLite + embedded Qdrant
-and says so explicitly.
+Qdrant. The default is `False`, which uses SQLite + embedded Qdrant without
+installing system services.
 
 The clone cell uses `REPO_URL` and `BRANCH` from the configuration cell. If you
 need the Dockerfile/migration/proxy fixes present in this workspace, push them to
@@ -61,7 +61,7 @@ cell). Otherwise it clones upstream `main`.
 # Configuration — edit this cell only.
 import os
 
-FULL_STACK = True          # attempt Postgres + Redis + Qdrant server
+FULL_STACK = False         # True: attempt Postgres + Redis + Qdrant server
 REQUIRE_GPU = True         # fail preflight if no CUDA device is attached
 START_TUNNEL = False       # requires CLOUDFLARE_TUNNEL_TOKEN Kaggle secret
 REQUIRE_PROVIDER_FEATURES = False  # make LLM/provider smoke checks fatal

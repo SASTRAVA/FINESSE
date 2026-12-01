@@ -1,10 +1,14 @@
-# FINESSE: Architecture, AI Data Flow, and Prioritized Review
+# Historical FINESSE architecture report
 
 **Review date:** 2026-10-17
 **Scope:** source/configuration review of the FINESSE application and the changes
 made for public-source publication. No running deployment, provider account,
 external network service, or production dataset was tested. This is an
 engineering review, not a formal penetration test or compliance assessment.
+
+> **Superseded:** This report describes an earlier source snapshot. For the
+> current analysis, findings, and development checkpoints, see
+> [docs/PROJECT_ANALYSIS.md](docs/PROJECT_ANALYSIS.md).
 
 ## Executive summary
 

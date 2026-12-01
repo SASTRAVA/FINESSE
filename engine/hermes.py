@@ -49,7 +49,8 @@ class Hermes:
         self.log = self.log[-60:]
 
     async def observe(self, *, directive: str, deliverable: str, agents: list[str],
-                      trace: str = "", sensitivity: str = "internal") -> None:
+                      trace: str = "", sensitivity: str = "internal",
+                      tenant_id: str) -> None:
         """Called (in the background) after every directive / swarm / single-agent run."""
         if not cfg.HERMES_ENABLED:
             return
@@ -59,19 +60,21 @@ class Hermes:
                        f"overseeing interaction — {len(agents)} agent(s): {', '.join(agents) or '—'}",
                        trace=trace)
         try:
-            gaps = await self._analyze(directive, deliverable, agents, sensitivity)
+            gaps = await self._analyze(
+                directive, deliverable, agents, sensitivity, tenant_id)
         except Exception as e:  # noqa: BLE001
             await bus.emit("error", "hermes", f"analysis failed: {e}", trace=trace)
             return
         if gaps:
             await self._evolve(gaps, trace)
 
-    async def _analyze(self, directive, deliverable, agents, sensitivity="internal") -> dict | None:
+    async def _analyze(self, directive, deliverable, agents, sensitivity,
+                       tenant_id: str) -> dict | None:
         from .llm import llm
         user = (f"Task: {directive}\n\nAgents used: {agents}\n\n"
                 f"Deliverable (excerpt):\n{(deliverable or '')[:1400]}\n\nReturn JSON only.")
         raw = await llm.chat(_ANALYZE_SYS, user, role="fast", temperature=0.2, max_tokens=400,
-                             sensitivity=sensitivity)
+                             sensitivity=sensitivity, tenant_id=tenant_id)
         m = re.search(r"\{.*\}", raw, re.DOTALL)
         if not m:
             return None

@@ -15,10 +15,8 @@ Restricted to the security + exec lanes (sensitive). Never returns secret values
 """
 from __future__ import annotations
 import asyncio
-import json
 import re
 import time
-from pathlib import Path
 
 from ..base import Tool, ToolResult, mcp
 from ...config import cfg
@@ -97,27 +95,23 @@ def _write_gating() -> dict:
             "write_tools_human_gated": True, "total_tools": len(mcp.all())}
 
 
-def _audit_tally(limit: int = 500) -> dict:
-    path = cfg.DATA / "audit.jsonl"
-    if not path.exists():
-        return {"present": False, "records": 0, "outcomes": {}}
-    lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()[-limit:]
+def _audit_tally(tenant_id: str, limit: int = 500) -> dict:
+    from ...audit.pg_audit import audit_log
+    records = audit_log.list_recent(tenant_id, limit)
     outcomes: dict[str, int] = {}
     per_actor: dict[str, int] = {}
-    for ln in lines:
-        try:
-            rec = json.loads(ln)
-        except Exception:  # noqa: BLE001
-            continue
-        oc = str(rec.get("outcome", "?")).split(":")[0]
+    for record in records:
+        payload = record["payload"]
+        oc = str(payload.get("outcome", "?")).split(":")[0]
         outcomes[oc] = outcomes.get(oc, 0) + 1
-        per_actor[rec.get("actor", "?")] = per_actor.get(rec.get("actor", "?"), 0) + 1
+        actor = payload.get("actor", "?")
+        per_actor[actor] = per_actor.get(actor, 0) + 1
     anomalies = []
     if outcomes.get("denied", 0) >= 5:
         anomalies.append(f"{outcomes['denied']} denied tool calls — possible probing/misuse")
     if outcomes.get("exception", 0) >= 3:
         anomalies.append(f"{outcomes['exception']} tool exceptions — reliability/abuse risk")
-    return {"present": True, "records": len(lines), "outcomes": outcomes,
+    return {"present": bool(records), "records": len(records), "outcomes": outcomes,
             "top_actors": dict(sorted(per_actor.items(), key=lambda x: -x[1])[:5]),
             "anomalies": anomalies}
 
@@ -132,14 +126,14 @@ def _config_posture() -> dict:
             "config_issues": issues}
 
 
-def _collect() -> dict:
+def _collect(tenant_id: str) -> dict:
     from ...agents.registry import registry
     return {
         "generated": time.strftime("%Y-%m-%d %H:%M:%S"),
         "rbac": _rbac_summary(),
         "secrets_in_code": {"hits": _scan_secrets(), "env": _env_gitignored()},
         "write_gating": _write_gating(),
-        "audit": _audit_tally(),
+        "audit": _audit_tally(tenant_id),
         "config_posture": _config_posture(),
         "inventory": {"agents": len(registry.all()), "tools": len(mcp.all())},
     }
@@ -156,8 +150,8 @@ class PlatformAudit(Tool):
     write = False
     params = {"type": "object", "properties": {}, "required": []}
 
-    async def run(self) -> ToolResult:  # noqa: D401
-        data = await asyncio.to_thread(_collect)   # fs scan off the event loop
+    async def run(self, *, tenant_id: str) -> ToolResult:  # noqa: D401
+        data = await asyncio.to_thread(_collect, tenant_id)   # fs scan off the event loop
         return ToolResult(True, data=data)
 
 

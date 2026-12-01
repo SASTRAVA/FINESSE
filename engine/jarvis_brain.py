@@ -69,11 +69,12 @@ def _guess_lane(topic: str) -> str:
     return "general"
 
 
-async def _classify(text: str, sensitivity: str = "internal") -> dict:
+async def _classify(text: str, sensitivity: str = "internal",
+                    tenant_id: str | None = None) -> dict:
     from .llm import llm
     raw = await llm.jarvis_say(_CLASSIFY_SYS, f"Command: \"{text}\"\nReturn JSON only.",
                                temperature=0.0, max_tokens=120,
-                               sensitivity=sensitivity)
+                               sensitivity=sensitivity, tenant_id=tenant_id)
     m = re.search(r"\{.*\}", raw, re.DOTALL)
     if not m:
         return {"action": "chat", "topic": text, "ack": ""}
@@ -100,7 +101,8 @@ async def _chat(text: str, history_txt: str, role: str, user_id: str,
         f"Conversation so far:\n{wrap_untrusted_content(history_txt, 'conversation_history')}\n\n"
         f"Sir just said: \"{text}\"\n\n"
         f"Brain context:\n{details['text']}\n\nReply as JARVIS.",
-        temperature=0.5, max_tokens=160, sensitivity=egress_sensitivity)
+        temperature=0.5, max_tokens=160, sensitivity=egress_sensitivity,
+        tenant_id=tenant_id)
     return answer, egress_sensitivity
 
 
@@ -128,7 +130,7 @@ async def _research(topic: str, user: dict,
         f"Research topic: {topic}\n\nWeb sources:\n{web_txt}\n\nBrain:\n{brain}\n\n"
         f"Brief the CEO in 2-3 spoken sentences, grounded ONLY in these sources; note a full "
         f"brief is saved to the vault.", temperature=0.4, max_tokens=240,
-        sensitivity=egress_sensitivity)
+        sensitivity=egress_sensitivity, tenant_id=user.get("tenant_id", "default"))
     await asyncio.to_thread(_save_research, topic, web_txt, brain, briefing,
                             user.get("tenant_id", "default"))
     return briefing, egress_sensitivity
@@ -173,12 +175,12 @@ _MERMAID_SYS = (
 
 
 async def make_diagram(topic: str, sensitivity: str = "internal",
-                       tenant_id: str = "default") -> str:
+                       tenant_id: str | None = None) -> str:
     """Generate a Mermaid diagram-as-code for any topic (used by voice + the Innovation Hub)."""
     from .llm import llm
     code = await llm.jarvis_say(_MERMAID_SYS, f"Topic: {topic}\nMermaid code only.",
                                 temperature=0.2, max_tokens=520,
-                                sensitivity=sensitivity)
+                                sensitivity=sensitivity, tenant_id=tenant_id)
     code = re.sub(r"```(?:mermaid)?", "", code).strip().strip("`").strip()
     await asyncio.to_thread(_save_diagram, topic, code, tenant_id)
     return code
@@ -200,15 +202,12 @@ def _save_diagram(topic: str, code: str, tenant_id: str = "default") -> None:
         pass
 
 
-async def _status() -> str:
+async def _status(tenant_id: str) -> str:
     from .agents.registry import registry
     from .mcp import mcp
     from .rag.store import store
     from .config import cfg
-    try:
-        n = await store.count()
-    except Exception:  # noqa: BLE001
-        n = "many"
+    n = await store.count(tenant_id)
     sec = "active" if cfg.SECURITY_AUDIT_ENABLED else "on standby"
     return (f"All systems nominal, sir. {len(registry.all())} agents and {len(mcp.all())} tools "
             f"online, {n} knowledge vectors in the brain, security watch {sec}.")
@@ -219,13 +218,14 @@ async def route(text: str, user: dict, history_txt: str = "",
     """Auto-detect intent and act within the caller's role. Returns {speech, action, launched}."""
     from .orchestra.orchestrator import orchestrator
     text = (text or "").strip()
-    intent = await _classify(text, sensitivity=sensitivity)
+    tenant_id = user.get("tenant_id", "default")
+    intent = await _classify(text, sensitivity=sensitivity, tenant_id=tenant_id)
     action, topic, ack = intent.get("action", "chat"), intent.get("topic") or text, intent.get("ack", "")
 
     if action == "chat":
         speech, result_sensitivity = await _chat(
             text, history_txt, user["role"], user["sub"], sensitivity,
-            user.get("tenant_id", "default"))
+            tenant_id)
         return {"speech": speech, "action": "chat", "launched": False,
                 "sensitivity": result_sensitivity}
 
@@ -283,8 +283,10 @@ async def route(text: str, user: dict, history_txt: str = "",
     if action == "security":
         if not (can(user["role"], "read:all") or role_of(user["role"]).lane == "security"):
             raise HTTPException(403, "security auditing is restricted to CEO/COO or the Security lane")
+        if tenant_id != "default":
+            raise HTTPException(403, "platform-wide security auditing is restricted to the default tenant")
         from .security_watch import run_audit
-        asyncio.create_task(run_audit(actor=user["sub"]))
+        asyncio.create_task(run_audit(actor=user["sub"], tenant_id=tenant_id))
         return {"speech": "Running a full security sweep now, sir; the report will be in the vault.",
                 "action": "security", "launched": True, "sensitivity": sensitivity}
 
@@ -296,7 +298,7 @@ async def route(text: str, user: dict, history_txt: str = "",
                 "action": "harvest", "launched": True, "sensitivity": sensitivity}
 
     if action == "status":
-        return {"speech": await _status(), "action": "status", "launched": False,
+        return {"speech": await _status(tenant_id), "action": "status", "launched": False,
                 "sensitivity": sensitivity}
 
     if action == "innovate":
@@ -316,12 +318,12 @@ async def route(text: str, user: dict, history_txt: str = "",
                 "sensitivity": d.get("sensitivity", sensitivity)}
 
     if action == "diagram":
-        code = await make_diagram(topic, sensitivity=sensitivity)
+        code = await make_diagram(topic, sensitivity=sensitivity, tenant_id=tenant_id)
         return {"speech": f"I've drafted a diagram of {topic}, sir — it's live in the Innovation Hub.",
                 "action": "diagram", "launched": False, "data": {"mermaid": code},
                 "sensitivity": sensitivity}
 
     speech, result_sensitivity = await _chat(
-        text, history_txt, user["role"], user["sub"], sensitivity)
+        text, history_txt, user["role"], user["sub"], sensitivity, tenant_id)
     return {"speech": speech, "action": "chat", "launched": False,
             "sensitivity": result_sensitivity}

@@ -50,8 +50,9 @@ class _MemoryBackend:
         scored = sorted(((cos(vec, v), p) for _, v, p in cand), key=lambda t: -t[0])
         return [(s, p) for s, p in scored[:limit]]
 
-    def count(self):
-        return len(self._pts)
+    def count(self, tenant_id: str):
+        return sum(1 for _, _, payload in self._pts
+                   if payload.get("tenant_id") == tenant_id)
 
     def legacy_ids(self):
         valid_lanes = {"coding", "prompt", "marketing", "bizdev", "exec",
@@ -195,12 +196,14 @@ class VectorStore:
                 payload.setdefault("acl_restricted", False)
         await self.init()
         vecs: list[list[float] | None] = [None] * len(texts)
-        positions_by_sensitivity: dict[str, list[int]] = {}
+        positions_by_scope: dict[tuple[str, str], list[int]] = {}
         for index, payload in enumerate(payloads):
-            positions_by_sensitivity.setdefault(payload["sensitivity"], []).append(index)
-        for sensitivity, positions in positions_by_sensitivity.items():
+            positions_by_scope.setdefault(
+                (payload["tenant_id"], payload["sensitivity"]), []).append(index)
+        for (tenant_id, sensitivity), positions in positions_by_scope.items():
             embedded = await embedder.embed(
-                [texts[index] for index in positions], sensitivity=sensitivity)
+                [texts[index] for index in positions], tenant_id=tenant_id,
+                sensitivity=sensitivity)
             for index, vector in zip(positions, embedded):
                 vecs[index] = vector
         complete_vecs = [vector for vector in vecs if vector is not None]
@@ -233,7 +236,8 @@ class VectorStore:
         if not isinstance(tenant_id, str) or not tenant_id.strip():
             raise ValueError("tenant_id is required for vector search")
         await self.init()
-        qv = await embedder.embed_one(query, sensitivity=sensitivity)
+        qv = await embedder.embed_one(
+            query, tenant_id=tenant_id, sensitivity=sensitivity)
         scoped_filter = dict(flt or {})
         scoped_filter["tenant_id"] = tenant_id
         if self._client is not None:
@@ -362,11 +366,17 @@ class VectorStore:
                 collection_name=self.name, payload=payload,
                 points=PointIdsList(points=point_ids[offset:offset + 256]), wait=True)
 
-    async def count(self) -> int:
+    async def count(self, tenant_id: str) -> int:
+        if not isinstance(tenant_id, str) or not tenant_id.strip():
+            raise ValueError("tenant_id is required for vector count")
         await self.init()
         if self._client is not None:
-            return (await self._client.count(self.name)).count
-        return self._mem.count()
+            from qdrant_client.models import Filter, FieldCondition, MatchValue
+            tenant_filter = Filter(must=[FieldCondition(
+                key="tenant_id", match=MatchValue(value=tenant_id))])
+            return (await self._client.count(
+                collection_name=self.name, count_filter=tenant_filter)).count
+        return self._mem.count(tenant_id)
 
     async def audit_legacy_points(self) -> list[str | int]:
         """Return IDs of points missing recognized lane or sensitivity metadata."""

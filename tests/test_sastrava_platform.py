@@ -239,7 +239,8 @@ class SastravaPlatformTests(unittest.TestCase):
     def test_client_intake_denies_service_line_outside_caller_lane(self):
         import engine.main as main
 
-        principal = {"sub": "staff-user", "role": "Software Engineer", "tier": 1}
+        principal = {"sub": "staff-user", "role": "Software Engineer", "tier": 1,
+                     "tenant_id": "default"}
         with patch("engine.main.decode_token", return_value=principal), \
                 patch.object(main.orchestrator, "run_directive",
                              new=AsyncMock()) as run:
@@ -275,7 +276,8 @@ class SastravaPlatformTests(unittest.TestCase):
     def test_security_scope_denies_non_security_role_even_with_attestation(self):
         import engine.main as main
 
-        principal = {"sub": "staff-user", "role": "Software Engineer", "tier": 1}
+        principal = {"sub": "staff-user", "role": "Software Engineer", "tier": 1,
+                     "tenant_id": "default"}
         with patch("engine.main.decode_token", return_value=principal), \
                 patch.object(main.orchestrator, "run_directive",
                              new=AsyncMock()) as run:
@@ -290,7 +292,8 @@ class SastravaPlatformTests(unittest.TestCase):
     def test_learning_plan_endpoint_uses_learning_specialist(self):
         import engine.main as main
 
-        principal = {"sub": "learner-user", "role": "Curriculum Designer", "tier": 1}
+        principal = {"sub": "learner-user", "role": "Curriculum Designer", "tier": 1,
+                     "tenant_id": "default"}
         with patch("engine.main.decode_token", return_value=principal), \
                 patch.object(main.orchestrator, "run_directive",
                              new=AsyncMock(return_value={"deliverable": "plan"})) as run:

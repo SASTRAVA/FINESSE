@@ -41,7 +41,8 @@ def is_untrusted_source(source: str) -> bool:
 
 
 async def quarantined_extract(text: str, schema: dict, *, source: str = "external",
-                              sensitivity: str = "internal", llm_client=None) -> dict:
+                              sensitivity: str = "internal", tenant_id: str,
+                              llm_client=None) -> dict:
     """Extract JSON from untrusted text using a no-tools model call."""
     if not isinstance(schema, dict) or schema.get("type") != "object":
         raise ValueError("quarantined extraction requires an object JSON schema")
@@ -56,7 +57,8 @@ async def quarantined_extract(text: str, schema: dict, *, source: str = "externa
     )
     user = (f"JSON schema:\n{json.dumps(schema, sort_keys=True)}\n\n"
             f"Input:\n{wrap_untrusted_content(text, source)}")
-    response = await llm_client.chat(system, user, role="fast", sensitivity=sensitivity)
+    response = await llm_client.chat(
+        system, user, role="fast", sensitivity=sensitivity, tenant_id=tenant_id)
     try:
         value = json.loads(response)
     except json.JSONDecodeError as exc:

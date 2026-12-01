@@ -61,6 +61,31 @@ class HashChainedAuditLog:
                 (sequence, event_hash, tenant_id))
         return {**envelope, "event_hash": event_hash}
 
+    def list_recent(self, tenant_id: str, limit: int = 100) -> list[dict]:
+        if not isinstance(tenant_id, str) or not tenant_id.strip():
+            raise ValueError("tenant_id is required")
+        if not isinstance(limit, int) or limit < 1 or limit > 1000:
+            raise ValueError("audit limit must be between 1 and 1000")
+        with self.repository.transaction(tenant_id) as connection:
+            rows = connection.execute(self.repository._sql(
+                "SELECT sequence, event_id, previous_hash, event_hash, payload_json, created_at "
+                "FROM audit_events WHERE tenant_id=? ORDER BY sequence DESC LIMIT ?"),
+                (tenant_id, limit)).fetchall()
+        records = []
+        for row in rows:
+            payload_value = row["payload_json"]
+            payload = json.loads(payload_value) if isinstance(payload_value, str) else payload_value
+            records.append({
+                "tenant_id": tenant_id,
+                "sequence": int(row["sequence"]),
+                "event_id": row["event_id"],
+                "previous_hash": row["previous_hash"],
+                "event_hash": row["event_hash"],
+                "created_at": row["created_at"],
+                "payload": payload,
+            })
+        return records
+
     def verify(self, tenant_id: str) -> bool:
         if not tenant_id.strip():
             raise ValueError("tenant_id is required")

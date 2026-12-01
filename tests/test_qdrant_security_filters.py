@@ -23,7 +23,8 @@ def test_qdrant_search_filter_contains_server_side_tenant_lane_acl_and_clearance
     client = CapturingQdrant()
     vectors._client, vectors._ready = client, True
 
-    async def embedded(_query, sensitivity):
+    async def embedded(_query, *, tenant_id, sensitivity):
+        assert tenant_id == "tenant-a"
         assert sensitivity == "confidential"
         return [0.1, 0.2]
 
@@ -53,7 +54,8 @@ def test_native_hybrid_prefetch_repeats_security_filter_on_each_branch(monkeypat
     vectors._client, vectors._ready, vectors._hybrid = client, True, True
     monkeypatch.setattr(cfg, "QDRANT_FUSION", "RRF")
 
-    async def embedded(_query, sensitivity):
+    async def embedded(_query, *, tenant_id, sensitivity):
+        assert tenant_id == "tenant-a"
         return [0.1, 0.2]
 
     from unittest.mock import patch

@@ -171,8 +171,10 @@ def current_user(creds: HTTPAuthorizationCredentials = Depends(_bearer)) -> dict
     payload = decode_token(creds.credentials)
     if not payload:
         raise HTTPException(401, "invalid or expired token")
+    if not isinstance(payload.get("tenant_id"), str) or not payload["tenant_id"].strip():
+        raise HTTPException(401, "tenant_id claim is required")
     try:
-        if mfa_required_for(payload.get("tenant_id", "default"), payload.get("tier", 1)) \
+        if mfa_required_for(payload["tenant_id"], payload.get("tier", 1)) \
                 and "mfa" not in payload.get("amr", []):
             raise HTTPException(403, "MFA_REQUIRED")
     except RuntimeError as exc:
@@ -757,12 +759,13 @@ def _is_work(text: str) -> bool:
 
 # per-user rolling conversation memory so JARVIS holds a real dialogue
 from collections import deque  # noqa: E402
-_CONVO: dict[tuple[str, str, str], deque] = {}
+_CONVO: dict[tuple[str, str, str, str], deque] = {}
 
 
 def _convo(user: dict) -> deque:
     from .auth.rbac import role_of
-    key = (user["sub"], user["role"], role_of(user["role"]).lane)
+    key = (user.get("tenant_id", "default"), user["sub"], user["role"],
+           role_of(user["role"]).lane)
     return _CONVO.setdefault(key, deque(maxlen=10))
 
 
@@ -847,7 +850,7 @@ async def security_audit_now(user: dict = Depends(require_security)):
     if user.get("tenant_id", "default") != "default":
         raise HTTPException(403, "platform-wide security auditing is restricted to the default tenant")
     from .security_watch import run_audit
-    summary = await run_audit(actor=user["sub"])
+    summary = await run_audit(actor=user["sub"], tenant_id=user.get("tenant_id", "default"))
     return {"ran": True, "score": summary["score"], "report": summary["report"],
             "anomalies": summary["anomalies"], "evidence": summary["evidence"],
             "output": summary["output"]}
@@ -1092,7 +1095,9 @@ async def tool_call_route(body: ToolCallIn, user: dict = Depends(current_user)):
     approval_token = ""
     if may_approve and can(user["role"], "read:all"):
         from .auth.security import make_gatekeeper_approval
-        approval_token = make_gatekeeper_approval(user["sub"], body.name, body.args)
+        approval_token = make_gatekeeper_approval(
+            user["sub"], body.name, body.args,
+            tenant_id=user.get("tenant_id", "default"))
     res = await mcp.dispatch(body.name, body.args, lane=lane, actor=user["sub"],
                              approve_writes=may_approve, approval_token=approval_token,
                              user_id=user["sub"], user_role=user["role"],
@@ -1244,7 +1249,7 @@ async def status_route(user: dict = Depends(current_user)):
         "backend": llm.backend_name(),
         "vector_store": store.backend_name(),
         "embeddings": embedder.backend,
-        "brain_vectors": await store.count(),
+        "brain_vectors": await store.count(user.get("tenant_id", "default")),
         "agent_types": len(registry.all()),
         "tools": [t.name for t in mcp.all()],
         "crm": crm.stats(user.get("tenant_id", "default")),
@@ -1383,27 +1388,26 @@ async def command_center():
 
 @app.get("/api/audit")
 async def audit_route(user: dict = Depends(require_tier(3)), limit: int = 100):
-    """Recent audit log — command center only."""
-    if user.get("tenant_id", "default") != "default":
-        raise HTTPException(403, "platform-wide audit logs are restricted to the default tenant")
-    path = cfg.DATA / "audit.jsonl"
-    if not path.exists():
-        return {"audit": []}
-    lines = path.read_text(encoding="utf-8").splitlines()[-limit:]
-    import json as _j
-    return {"audit": [_j.loads(x) for x in reversed(lines) if x.strip()]}
+    """Recent tenant-scoped audit log — command center only."""
+    if limit < 1 or limit > 500:
+        raise HTTPException(422, "limit must be between 1 and 500")
+    from .audit.pg_audit import audit_log
+    records = audit_log.list_recent(user.get("tenant_id", "default"), limit)
+    return {"audit": [{"ts": record["created_at"], "tenant_id": record["tenant_id"],
+                       **record["payload"]} for record in records]}
 
 
 @app.get("/api/command/overview")
 async def command_overview(user: dict = Depends(require_tier(3))):
     """Aggregated command snapshot for CEO/COO."""
+    tenant_id = user.get("tenant_id", "default")
     return {
         "who": {"role": user["role"], "tier": user["tier"]},
         "system": {"backend": llm.backend_name(), "store": store.backend_name(),
-                   "embed": embedder.backend, "brain_vectors": await store.count(),
+                   "embed": embedder.backend, "brain_vectors": await store.count(tenant_id),
                    "agents": len(registry.all()), "tools": len(mcp.all())},
-        "crm": crm.stats(),
-        "users": len(users.all_public(user.get("tenant_id", "default"))),
+        "crm": crm.stats(tenant_id),
+        "users": len(users.all_public(tenant_id)),
         "turboquant": turbo.stats(),
         "crawler": {"enabled": cfg.CRAWLER_ENABLED, "reweave_min": cfg.REWEAVE_INTERVAL_MIN},
     }
