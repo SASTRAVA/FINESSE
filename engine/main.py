@@ -1612,6 +1612,9 @@ from .sales.router_v1 import router as _sales_router  # noqa: E402
 app.include_router(_sales_router)
 app.include_router(_scim_router)
 app.include_router(create_connector_router(current_user))
+from .advisor.router import create_router as create_advisor_router  # noqa: E402
+
+app.include_router(create_advisor_router(current_user))
 
 
 @app.delete("/api/v1/knowledge/documents/{doc_id}")

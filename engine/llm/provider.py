@@ -9,6 +9,7 @@ Every call flows through TurboQuant (concurrency + cache). Retries handle
 free-tier 429s with backoff.
 """
 from __future__ import annotations
+
 import asyncio
 import hashlib
 import logging
@@ -16,12 +17,17 @@ import re
 from typing import Optional
 
 from fastapi import HTTPException
-from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
+from tenacity import (
+    retry,
+    retry_if_exception_type,
+    stop_after_attempt,
+    wait_exponential,
+)
 
 from ..config import cfg
-from .resilient_router import CircuitBreakers, CircuitOpen
 from .budget_guard import BudgetExceeded, BudgetGuard
 from .concurrency_guard import PrioritySemaphore
+from .resilient_router import CircuitBreakers, CircuitOpen
 from .semantic_cache import CacheScope, SemanticCache
 from .turboquant import turbo
 
@@ -35,7 +41,7 @@ budget_guard = BudgetGuard(redis_client=_budget_redis)
 semantic_cache = SemanticCache()
 
 try:
-    from openai import AsyncOpenAI, RateLimitError, APIError
+    from openai import APIError, AsyncOpenAI, RateLimitError
     _OPENAI = True
 except Exception:  # noqa: BLE001
     _OPENAI = False
@@ -242,8 +248,17 @@ class LLM:
                    temperature: float = 0.3, max_tokens: int = 1200,
                    sensitivity: str = "internal", lane: str | None = None,
                    tenant_id: str | None = None, prompt_version: str = "builtin",
-                   acl_scope_hash: str = "", user_id: str = "anonymous") -> str:
+                   acl_scope_hash: str = "", user_id: str = "anonymous",
+                   backend_preference: str | None = None) -> str:
+        if backend_preference not in {None, "local", "cloud"}:
+            raise ValueError("backend_preference must be local or cloud")
+        if backend_preference == "local" and self._local is None:
+            raise DataEgressBlocked(
+                "local inference is required by the tenant profile but is unavailable")
         client, model, _ = self._select_backend(role, lane, sensitivity, tenant_id)
+        if backend_preference == "local":
+            client = self._local
+            model = cfg.LOCAL_LLM_MODEL or cfg.MODELS.get(role, "local")
         system, user = self._scrub(system), self._scrub(user)
         prompt = f"SYS::{system}\nUSR::{user}"
         cache_scope = CacheScope(

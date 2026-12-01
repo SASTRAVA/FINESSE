@@ -1179,6 +1179,78 @@
     {
       "authenticated": true,
       "method": "GET",
+      "operation_id": "list_kpis_api_v1_intelligence_kpis_get",
+      "path": "/api/v1/intelligence/kpis",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "PUT",
+      "operation_id": "upsert_kpi_api_v1_intelligence_kpis__kpi_id__put",
+      "path": "/api/v1/intelligence/kpis/{kpi_id}",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "GET",
+      "operation_id": "list_recommendations_api_v1_intelligence_recommendations_get",
+      "path": "/api/v1/intelligence/recommendations",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "POST",
+      "operation_id": "generate_recommendations_api_v1_intelligence_recommendations_post",
+      "path": "/api/v1/intelligence/recommendations",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "GET",
+      "operation_id": "list_outcomes_api_v1_intelligence_recommendations__recommendation_id__outcomes_get",
+      "path": "/api/v1/intelligence/recommendations/{recommendation_id}/outcomes",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "POST",
+      "operation_id": "record_outcome_api_v1_intelligence_recommendations__recommendation_id__outcomes_post",
+      "path": "/api/v1/intelligence/recommendations/{recommendation_id}/outcomes",
+      "public_reason": null,
+      "security": [
+        {
+          "HTTPBearer": []
+        }
+      ]
+    },
+    {
+      "authenticated": true,
+      "method": "GET",
       "operation_id": "list_dead_letter_jobs_api_v1_jobs_dlq_get",
       "path": "/api/v1/jobs/dlq",
       "public_reason": null,
